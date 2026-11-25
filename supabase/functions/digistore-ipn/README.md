@@ -1,14 +1,22 @@
 # digistore-ipn
 
-Receives Digistore24 IPNs and writes `entitlements` rows (by buyer email). Contract: [IPN guide](https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf) and [example receiver](https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php).
+Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer the access email (through Resend); a payment for an add-on writes an `entitlements` row (by buyer email). Contract: [IPN guide](https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf) and [example receiver](https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php).
 
 | Digistore24 event | Effect |
 |---|---|
-| `on_payment` (also each rebill) | row `active` |
-| `on_refund`, `on_chargeback`, `on_payment_missed` | row `refunded` (inserted if missing) |
-| `connection_test`, anything else, unknown `product_id` | `200 OK`, ignored (logged) |
+| `on_payment`, Golden Tool | access email to the buyer: a link to the app and the address to sign in with. No row. |
+| `on_payment`, add-on | row `active` |
+| `on_refund`, `on_chargeback`, `on_payment_missed`, add-on | row `refunded` (inserted if missing) |
+| the same three for Golden Tool | `200 OK`, nothing changes |
+| `connection_test`, anything else, unknown product | `200 OK`, ignored (logged) |
 
-Bad signature: 403. Missing email/order_id: 400. DB failure: 500 (Digistore24 retries).
+Bad signature: 403. Missing email/order_id: 400. DB failure, or the email not accepted by Resend: 500 (Digistore24 retries). The one exception is Resend answering 422 (an address that cannot receive): `200 OK`, logged. A retried call for the same order sends no second email (`Idempotency-Key`).
+
+An order with upsells arrives as one call per item, all with the same `order_id`; only the Golden Tool item sends the email.
+
+## Which product is which
+
+By the product's name in Digistore24: a name containing "Freedom" is `debts`, "Goals" is `goals`, "Vision" is `reports`, "Golden Tool" is `app` (the access email). A product whose name matches none is ignored. `DIGISTORE_PRODUCT_MAP` (product id to `app|all|debts|goals|reports`) is optional and wins over the name; set it if a product is renamed or for the bundle (`all`).
 
 ## Secrets
 
@@ -17,10 +25,10 @@ npx supabase login
 npx supabase link --project-ref YOUR-PROJECT-REF
 npx supabase secrets set \
   DIGISTORE_IPN_PASSPHRASE='the-passphrase-you-set-in-digistore24' \
-  DIGISTORE_PRODUCT_MAP='{"12345":"all","12346":"debts","12347":"goals","12348":"reports"}'
+  RESEND_API_KEY='a-resend-key-that-can-send'
 ```
 
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. Product IDs are the numbers in Digistore24 (Products -> edit product). Values: `all|debts|goals|reports`.
+Optional: `DIGISTORE_PRODUCT_MAP='{"12345":"app","12346":"debts"}'` (see above) and `ACCESS_EMAIL_FROM` (default `Golden Tool <office@nevian.io>`; the domain must be verified in Resend). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
 
 Testing without a passphrase: leave `DIGISTORE_IPN_PASSPHRASE` empty and set `ALLOW_UNSIGNED_IPN=true`. Remove it before launch.
 
@@ -38,12 +46,20 @@ URL for Digistore24: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/digistor
 
 Settings -> Integrations -> IPN -> add connection, type "Generic". URL as above, same passphrase in the "SHA512" field, events: payment, refund, chargeback, payment missed (plus rebill if you sell subscriptions). Timing: "Before redirect to thankyou page" (so the add-on is ready when the buyer lands in the app). One connection can cover all products, or add one per product. Use "Send test IPN" there to check the connection.
 
+## Local test
+
+```bash
+node supabase/functions/digistore-ipn/test.mjs
+```
+
+Needs `deno`. Runs `index.ts` against a stand-in for Resend and the database and checks every row of the table above. Run it before each deploy.
+
 ## Signed test
 
 ```bash
 node supabase/functions/digistore-ipn/sign-test.mjs 'the-passphrase' \
   https://YOUR-PROJECT-REF.supabase.co/functions/v1/digistore-ipn \
-  event=on_payment email=buyer@example.com product_id=12346 order_id=TEST-1
+  event=on_payment email=buyer@example.com product_id=12346 product_name='Golden Freedom' order_id=TEST-1
 ```
 
-It prints a ready curl; paste it in the terminal. Expect `200` and body `OK`. Then `event=on_refund` with the same fields flips the row to `refunded`. Logs: Supabase dashboard -> Edge Functions -> digistore-ipn -> Logs.
+It prints a ready curl; paste it in the terminal. Expect `200` and body `OK`. With `product_name='Golden Tool'` the address receives the access email (`delivered@resend.dev` is Resend's test inbox). Then `event=on_refund` with the same fields flips the row to `refunded`. Logs: Supabase dashboard -> Edge Functions -> digistore-ipn -> Logs.

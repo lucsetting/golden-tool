@@ -1,16 +1,21 @@
-// Digistore24 IPN -> Golden Tool entitlements.
+// Digistore24 IPN -> Golden Tool: the access email for the app itself, entitlements for the add-ons.
 // Contract (Digistore24 IPN guide + official ipn_receiver.php example):
 //   https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf
 //   https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php
-// - POST, application/x-www-form-urlencoded. Fields used: event, email, product_id, order_id, api_mode.
+// - POST, application/x-www-form-urlencoded. Fields used: event, email, product_id, product_name, order_id,
+//   address_first_name, api_mode. An order with upsells sends one call per item, all with the same order_id.
 // - sha_sign = UPPERCASE hex SHA-512 over, for each key sorted ascending (sha_sign excluded, empty values
 //   skipped): `KEY=value` + passphrase, concatenated with no separator. Passphrase is the IPN "SHA512" setting.
 // - Response body must be the text "OK".
 // ponytail: nested/array params (key[sub]) are signed under their literal key; Digistore24 does not send them for these events.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
-type Kind = 'all' | 'debts' | 'goals' | 'reports'
-const KINDS: readonly string[] = ['all', 'debts', 'goals', 'reports']
+// 'app' is Golden Tool itself: it writes no entitlement, its payment sends the access email.
+type Kind = 'app' | 'all' | 'debts' | 'goals' | 'reports'
+const KINDS: readonly string[] = ['app', 'all', 'debts', 'goals', 'reports']
+// Used when a product id is not in DIGISTORE_PRODUCT_MAP: the product's name in Digistore24. Add-ons first, "Golden Tool" last.
+const BY_NAME: readonly [RegExp, Kind][] = [[/freedom/i, 'debts'], [/goals/i, 'goals'], [/vision/i, 'reports'], [/golden\s*tool/i, 'app']]
+const APP_URL = 'https://app.thegoldentool.us/'
 
 const OK = () => new Response('OK', { status: 200, headers: { 'content-type': 'text/plain' } })
 const fail = (status: number, msg: string) => new Response(msg, { status, headers: { 'content-type': 'text/plain' } })
@@ -58,6 +63,57 @@ function productMap(): Record<string, Kind> {
   }
 }
 
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
+
+/** Sends the access email. Returns undefined when sent, otherwise what went wrong and whether trying again can help. */
+async function sendAccessEmail(to: string, firstName: string, orderId: string): Promise<{ retry: boolean; msg: string } | undefined> {
+  const key = Deno.env.get('RESEND_API_KEY')
+  if (!key) return { retry: true, msg: 'RESEND_API_KEY not set' }
+  const hi = firstName ? `Hi ${firstName},` : 'Hi,'
+  const text = `${hi}
+
+Thank you for your order. Your Golden Tool access is ready.
+
+Open Golden Tool: ${APP_URL}
+
+Sign in with this email address: ${to}
+The first time, you get a one-time code by email, then you create your password.
+
+Need help? Reply to this email or write to office@nevian.io.
+
+Order ${orderId}
+Golden Tool is a product of Nevian Enterprise LLC, 525 Randall Ave, Ste 100-865, Cheyenne, WY 82001, United States.
+`
+  const html = `<!doctype html><html lang="en"><body style="margin:0;padding:0;background:#f5f5f7">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f7"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e5e5e7;border-radius:12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Helvetica Neue',Arial,sans-serif;color:#0b0b0c">
+<tr><td style="padding:32px 32px 8px;font-size:15px;font-weight:600">Golden Tool</td></tr>
+<tr><td style="padding:8px 32px 0;font-size:24px;line-height:1.25;font-weight:600">Your access is ready</td></tr>
+<tr><td style="padding:16px 32px 0;font-size:16px;line-height:1.5">${esc(hi)}<br>Thank you for your order. Open Golden Tool with the button below.</td></tr>
+<tr><td style="padding:24px 32px 0"><a href="${APP_URL}" style="display:inline-block;background:#0b0b0c;color:#ffffff;text-decoration:none;font-size:16px;font-weight:600;padding:14px 28px;border-radius:10px">Open Golden Tool</a></td></tr>
+<tr><td style="padding:24px 32px 0;font-size:16px;line-height:1.5">Sign in with this email address: <b>${esc(to)}</b><br>The first time, you get a one-time code by email, then you create your password.</td></tr>
+<tr><td style="padding:24px 32px 0;font-size:14px;line-height:1.5;color:#6e6e73">Button not working? Copy this link: <a href="${APP_URL}" style="color:#6e6e73">${APP_URL}</a><br>Need help? Reply to this email or write to <a href="mailto:office@nevian.io" style="color:#6e6e73">office@nevian.io</a>.</td></tr>
+<tr><td style="padding:24px 32px 32px;font-size:12px;line-height:1.5;color:#6e6e73">Order ${esc(orderId)}<br>Golden Tool is a product of Nevian Enterprise LLC, 525 Randall Ave, Ste 100-865, Cheyenne, WY 82001, United States.</td></tr>
+</table></td></tr></table></body></html>`
+  try {
+    const res = await fetch(Deno.env.get('RESEND_API_URL') ?? 'https://api.resend.com/emails', {
+      method: 'POST',
+      // The key makes a repeated call for the same order (a Digistore24 retry) send nothing twice.
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': `access-${orderId}` },
+      body: JSON.stringify({
+        from: Deno.env.get('ACCESS_EMAIL_FROM') ?? 'Golden Tool <office@nevian.io>',
+        to: [to], reply_to: 'office@nevian.io', subject: 'Your Golden Tool access', text, html,
+      }),
+    })
+    if (res.ok) return undefined
+    // 422 is Resend refusing the message itself (an address that cannot receive): the same call again fails the same way.
+    // Anything else (service down, rate limit, a key that stopped working) can succeed later, so Digistore24 must call again.
+    return { retry: res.status !== 422, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
+  } catch (e) {
+    return { retry: true, msg: String(e) }
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return fail(405, 'Method Not Allowed')
 
@@ -83,13 +139,24 @@ Deno.serve(async (req) => {
   const revoke = event === 'on_refund' || event === 'on_chargeback' || event === 'on_payment_missed'
   if (!grant && !revoke) { console.log(`ipn ignored event=${event}`); return OK() }
 
-  const product = productMap()[(f.product_id ?? '').trim()]
-  if (!product) { console.log(`ipn ignored: unknown product_id=${f.product_id ?? ''} event=${event}`); return OK() }
+  const product = productMap()[(f.product_id ?? '').trim()] ?? BY_NAME.find(([re]) => re.test(f.product_name ?? ''))?.[1]
+  if (!product) { console.log(`ipn ignored: unknown product_id=${f.product_id ?? ''} name=${f.product_name ?? ''} event=${event}`); return OK() }
 
   const email = (f.email ?? '').trim().toLowerCase()
   const order_id = (f.order_id ?? '').trim()
   // order_id is part of the unique key; NULLs would never conflict, so refuse rather than duplicate.
   if (!email || !order_id) { console.log(`ipn bad: missing email/order_id event=${event}`); return fail(400, 'Missing email or order_id') }
+
+  if (product === 'app') {
+    if (!grant) { console.log(`ipn ${event} for the app itself: nothing to change order=${order_id}`); return OK() }
+    const bad = await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id)
+    if (bad) {
+      console.log(`ipn access email failed order=${order_id} retry=${bad.retry}: ${bad.msg}`)
+      return bad.retry ? fail(500, 'Email error') : OK() // non-OK so Digistore24 retries
+    }
+    console.log(`ipn on_payment -> access email sent order=${order_id} mode=${f.api_mode ?? '?'}`)
+    return OK()
+  }
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
   const status = grant ? 'active' : 'refunded'

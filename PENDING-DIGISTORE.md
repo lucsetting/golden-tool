@@ -1,37 +1,22 @@
-# Pending: Digistore24 webhook go-live (resume after the products are approved)
+# Pending: Digistore24 go-live
 
-Status on 2026-11-09: the Edge Function `digistore-ipn` is deployed in the Supabase project `golden-tool`
-(ref `rlnfpgbtlrnitbulvwkh`) and answers at
+Status on 2026-11-25: the Edge Function `digistore-ipn` is live in the Supabase project `golden-tool`
+(ref `rlnfpgbtlrnitbulvwkh`) at
 `https://rlnfpgbtlrnitbulvwkh.supabase.co/functions/v1/digistore-ipn`.
-It is NOT live yet: JWT verification is still on and no secrets are set. Nothing else blocks it.
-
-## Owner steps in the Supabase dashboard (Claude is not allowed to do these)
-1. Edge Functions → digistore-ipn → Settings → turn OFF "Verify JWT with legacy secret" → Save changes.
-2. Edge Functions → Secrets → add:
-   - `DIGISTORE_IPN_PASSPHRASE` = the passphrase you set in Digistore24 (any long random string; same value in both places).
-     Test value used in the plan: `gt-ipn-0efabe8511ae1e3aa426ba74`
-   - `DIGISTORE_PRODUCT_MAP` = JSON of Digistore24 product id → offer, e.g.
-     (see mapping below; the front-end product is not in the map)
-     Mapping: Golden Freedom → `debts`, Golden Goals → `goals`, Golden Vision → `reports`,
-     Bundle/downsell (all add-ons) → `all`.
-     The front-end product (Golden Tool itself) is NOT in the map: it needs no entitlement.
-     Test map used in the plan: `{"1001":"debts","1002":"goals","1003":"reports","1005":"all"}`
+JWT verification is off (Digistore24 sends no token), the signature passphrase and the Resend key are set as
+function secrets, and signed test calls passed: wrong signature 403, Golden Tool payment sends the access email,
+add-on payment and refund write the entitlement row. Products are recognised by their name in Digistore24
+(see `supabase/functions/digistore-ipn/README.md`), so no product ids are needed.
 
 ## Owner steps in Digistore24
-3. Settings → Integrations → IPN → new connection, type "Generic", URL above, SHA512 passphrase = the same value.
-   One connection for all products is fine.
-4. Thank-you pages: tell the buyer to sign in at the app with the same email used at checkout.
-5. Replace the placeholder checkout links in `src/lib/modules.ts` (debts, goals, reports, bundle) with the real order-form URLs.
+1. Settings → Integrations → IPN → new connection, type "Generic", the URL above, the passphrase in the "SHA512" field,
+   products: the four Golden products, timing "Before redirect to thankyou page", active. "Test connection" must say OK.
+   The passphrase is not in this repository; the owner has it.
+2. Replace the placeholder checkout links in `src/lib/modules.ts` (debts, goals, reports, bundle) with the real order-form URLs.
 
-## Claude's test plan (run after 1–3)
-From the project folder:
-```
-node supabase/functions/digistore-ipn/sign-test.mjs '<passphrase>' https://rlnfpgbtlrnitbulvwkh.supabase.co/functions/v1/digistore-ipn \
-  event=on_payment email=lucazscales@outlook.com product_id=<debts id> order_id=TEST-1 api_mode=test
-```
-Run the printed curl → expect `OK`. Then: reload the app signed in as that email → Golden Freedom unlocked
-with no code. Then send `event=on_refund` for the same order → locked again. Then a wrong `sha_sign` → 403,
-and an unknown `product_id` → OK but nothing granted. Also press "Send test IPN" in Digistore24 → `OK`.
+## After the first test order
+Reports → IPN in Digistore24 shows each call and its answer (`OK`). The buyer address receives "Your Golden Tool access".
+An add-on bought in the same order unlocks in the app on the next sign-in with that address.
 
 ## Upsell pages (site) — wire when the products exist
 Pages: `/upsell/` (Golden Freedom $47) → `/upsell2/` (Golden Goals $37) → `/upsell3/` (Golden Vision $27) → `/thank-you/`.
