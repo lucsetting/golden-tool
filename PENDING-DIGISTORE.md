@@ -9,7 +9,7 @@ add-on payment and refund write the entitlement row. Products are recognised by 
 (see `supabase/functions/digistore-ipn/README.md`), so no product ids are needed.
 
 ## Owner steps in Digistore24
-1. Settings → Integrations → IPN → new connection, type "Generic", the URL above, the passphrase in the "SHA512" field,
+1. DONE 2026-12-01: IPN connection created, "Test connection" answered OK (function version 5). Settings → Integrations → IPN → new connection, type "Generic", the URL above, the passphrase in the "SHA512" field,
    products: the four Golden products, timing "Before redirect to thankyou page", active. "Test connection" must say OK.
    The passphrase is not in this repository; the owner has it.
 2. Replace the placeholder checkout links in `src/lib/modules.ts` (debts, goals, reports, bundle) with the real order-form URLs.
