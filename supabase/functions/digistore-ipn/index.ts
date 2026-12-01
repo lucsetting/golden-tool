@@ -124,7 +124,8 @@ Deno.serve(async (req) => {
   if (passphrase) {
     const expected = await sign(f, passphrase)
     if (!safeEqual(expected, (f.sha_sign ?? '').toUpperCase())) {
-      console.log(`ipn rejected: bad signature event=${f.event ?? '?'} order=${f.order_id ?? '?'}`)
+      // Names only, no values: enough to tell a missing signature from a passphrase that differs.
+      console.log(`ipn rejected: bad signature event=${f.event ?? '?'} order=${f.order_id ?? '?'} sha_sign_len=${(f.sha_sign ?? '').length} type=${req.headers.get('content-type') ?? '?'} keys=${Object.keys(f).sort().join(',')}`)
       return fail(403, 'Invalid signature')
     }
   } else if (Deno.env.get('ALLOW_UNSIGNED_IPN') !== 'true') {
