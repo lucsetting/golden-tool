@@ -70,6 +70,11 @@ try {
   r = await ipn({ ...sale, event: 'on_refund', product_id: '2', product_name: 'Golden Freedom' })
   assert.equal(r.db[0].body.status, 'refunded')
 
+  // Unlimited Access (sold as an upsell): an entitlement that ends the 365-day limit.
+  r = await ipn({ ...sale, product_id: '3', product_name: 'AddOn - Unlimited Access' })
+  assert.deepEqual([r.status, r.emails.length, r.db.length], [200, 0, 1])
+  assert.equal(r.db[0].body.product, 'lifetime')
+
   // A refund of the app itself, and a product that is not ours: accepted, nothing done.
   r = await ipn({ ...sale, event: 'on_refund' })
   assert.deepEqual([r.status, r.emails.length, r.db.length], [200, 0, 0])

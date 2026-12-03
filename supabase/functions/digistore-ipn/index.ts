@@ -11,10 +11,11 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
 // 'app' is Golden Tool itself: it writes no entitlement, its payment sends the access email.
-type Kind = 'app' | 'all' | 'debts' | 'goals' | 'reports'
-const KINDS: readonly string[] = ['app', 'all', 'debts', 'goals', 'reports']
+// 'lifetime' is Unlimited Access: the included access of the app never ends.
+type Kind = 'app' | 'all' | 'debts' | 'goals' | 'reports' | 'lifetime'
+const KINDS: readonly string[] = ['app', 'all', 'debts', 'goals', 'reports', 'lifetime']
 // Used when a product id is not in DIGISTORE_PRODUCT_MAP: the product's name in Digistore24. Add-ons first, "Golden Tool" last.
-const BY_NAME: readonly [RegExp, Kind][] = [[/freedom/i, 'debts'], [/goals/i, 'goals'], [/vision/i, 'reports'], [/golden\s*tool/i, 'app']]
+const BY_NAME: readonly [RegExp, Kind][] = [[/unlimited/i, 'lifetime'], [/freedom/i, 'debts'], [/goals/i, 'goals'], [/vision/i, 'reports'], [/golden\s*tool/i, 'app']]
 const APP_URL = 'https://app.thegoldentool.us/'
 
 const OK = () => new Response('OK', { status: 200, headers: { 'content-type': 'text/plain' } })

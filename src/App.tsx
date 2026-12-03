@@ -42,6 +42,7 @@ export default function App() {
   const ready = useAccount(s => s.ready)
   const synced = useAccount(s => s.synced)
   const session = useAccount(s => s.session)
+  useAccount(s => s.entitlements) // purchases load after sign-in: re-render so unlocks and the access limit follow
   const needsPassword = useAccount(s => !!s.session && !s.session.user.user_metadata?.has_password)
   const [pwDismissed, setPwDismissed] = React.useState(false)
 

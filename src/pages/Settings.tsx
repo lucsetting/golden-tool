@@ -10,7 +10,7 @@ import { Button, Card, CardHeader, CategoryBadge, CategoryIcon, Chip, Dialog, Di
 import CodeInput from '../components/CodeInput'
 import { MODULE_ICON } from '../components/Layout'
 import { ACCESS_DAYS, MODULES, KIND_UNLOCKS, REFUND_DAYS } from '../lib/modules'
-import { accessUntil, daysLeft, hasModule, isReadOnly } from '../lib/access'
+import { accessUntil, daysLeft, hasModule, hasUnlimited, isReadOnly } from '../lib/access'
 import { OTHER } from '../lib/calc'
 import { formatKey, parseKey, type KeyKind } from '../lib/license'
 import RefundContent from '../components/RefundContent'
@@ -271,7 +271,8 @@ function Billing() {
   const ended = isReadOnly(settings)
   const until = accessUntil(settings)
   const untilText = until ? new Date(until).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : ''
-  const accessText = !until ? `Included access lasts ${ACCESS_DAYS} days from first use.`
+  const unlimited = hasUnlimited()
+  const accessText = unlimited ? 'Unlimited Access: no end date.' : !until ? `Included access lasts ${ACCESS_DAYS} days from first use.`
     : ended ? `Included access ended ${untilText}. You can view and export; adding is paused.` : `Included access ends ${untilText} (${daysLeft(settings)} days).`
   return (
     <div>
@@ -290,7 +291,7 @@ function Billing() {
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-foreground">Golden Tool</span>
           <Chip tone={ended ? 'bad' : 'outline'}>{ended ? 'Ended' : 'Active'}</Chip>
-          <span className="ml-auto text-sm text-muted-foreground">{`${ACCESS_DAYS} days included`}</span>
+          <span className="ml-auto text-sm text-muted-foreground">{unlimited ? 'Unlimited' : `${ACCESS_DAYS} days included`}</span>
         </div>
         <p className="text-sm text-muted-foreground mt-2">{accessText}</p>
       </Card>

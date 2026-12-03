@@ -81,6 +81,10 @@ _Avoid_: Module, upsell, Pro, plan
 **Included access**:
 The 365 days of full use that come with the main product; after it the app is read-only.
 
+**Unlimited Access**:
+An upsell that removes the end of included access: the app never turns read-only. Recorded as the purchase kind `lifetime`.
+_Avoid_: Lifetime plan, subscription
+
 ### Golden Freedom (debts)
 
 **Debt**:

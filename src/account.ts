@@ -4,7 +4,7 @@ import { supabase } from './lib/supabase'
 import type { KeyKind } from './lib/license'
 
 /** A purchase recorded by the Digistore24 webhook (or granted by hand) for this email. */
-export interface Entitlement { product: KeyKind; status: 'active' | 'refunded'; order_id: string | null; created_at: string }
+export interface Entitlement { product: KeyKind | 'lifetime'; status: 'active' | 'refunded'; order_id: string | null; created_at: string }
 
 interface AccountState {
   ready: boolean            // first auth check done

@@ -16,7 +16,7 @@ An order with upsells arrives as one call per item, all with the same `order_id`
 
 ## Which product is which
 
-By the product's name in Digistore24: a name containing "Freedom" is `debts`, "Goals" is `goals`, "Vision" is `reports`, "Golden Tool" is `app` (the access email). A product whose name matches none is ignored. `DIGISTORE_PRODUCT_MAP` (product id to `app|all|debts|goals|reports`) is optional and wins over the name; set it if a product is renamed or for the bundle (`all`).
+By the product's name in Digistore24: a name containing "Unlimited" is `lifetime` (Unlimited Access: the 365-day limit ends), "Freedom" is `debts`, "Goals" is `goals`, "Vision" is `reports`, "Golden Tool" is `app` (the access email). A product whose name matches none is ignored. `DIGISTORE_PRODUCT_MAP` (product id to `app|all|debts|goals|reports|lifetime`) is optional and wins over the name; set it if a product is renamed or for the bundle (`all`).
 
 ## Secrets
 

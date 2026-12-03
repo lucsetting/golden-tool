@@ -36,6 +36,7 @@ npx tsx scripts/check.ts   # self-check for money math and license codes
 | Upsell 2: Golden Goals | `GOAL` | Unlocks the Goals section (goals + emergency fund). |
 | Upsell 3: Golden Vision | `RPRT` | Unlocks the Reports section (budgets + yearly + export). |
 | Bundle / downsell | `GOLD` | Unlocks all three add-ons. |
+| Upsell 4: Unlimited Access | none (by purchase only) | Included access never ends: no read-only after 365 days. |
 
 Each Digistore24 product's thank-you page shows one code of its prefix. The buyer pastes it in the add-on's locked page, in Settings → Add-ons, or in the "More" page on mobile. Codes are validated offline with a checksum and kept in the backup file.
 

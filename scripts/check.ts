@@ -354,6 +354,18 @@ assert.equal(budgetState(100.01, 100), 'over'); assert.equal(budgetState(50), 'n
   await new Promise(r => setTimeout(r)); useUI.getState().showToast('Saved'); assert.equal(useUI.getState().toast?.msg, 'Saved', 'the next click toasts as usual')
   useUI.getState().dismissToast()
 }
+// Unlimited Access (a 'lifetime' purchase) ends the 365-day limit; refunded, the limit is back
+{
+  const { useAccount } = await import('../src/account')
+  const { daysLeft, isReadOnly } = await import('../src/lib/access')
+  const old = { firstOpenedAt: 1700000000000 } as Parameters<typeof isReadOnly>[0]
+  const row = (status: 'active' | 'refunded') => [{ product: 'lifetime' as const, status, order_id: 'T', created_at: '' }]
+  assert.ok(isReadOnly(old), 'opened in 2023: included access ended')
+  useAccount.setState({ entitlements: row('active') })
+  assert.ok(!isReadOnly(old)); assert.equal(daysLeft(old), null, 'no end date, no countdown')
+  useAccount.setState({ entitlements: row('refunded') }); assert.ok(isReadOnly(old), 'refunded: read-only again')
+  useAccount.setState({ entitlements: [] })
+}
 // delete with undo restores the item at the same position
 {
   const { useStore } = await import('../src/store')
