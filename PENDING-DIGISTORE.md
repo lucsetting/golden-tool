@@ -19,9 +19,10 @@ Reports → IPN in Digistore24 shows each call and its answer (`OK`). The buyer 
 An add-on bought in the same order unlocks in the app on the next sign-in with that address.
 
 ## Upsell pages (site) — wire when the products exist
-Pages: `/upsell/` (Golden Freedom $47) → `/upsell2/` (Golden Goals $37) → `/upsell3/` (Golden Vision $27) → `/thank-you/`.
+Pages: `/upsell/` (Golden Freedom $47) → `/upsell2/` (Golden Goals $37) → `/upsell3/` (Golden Vision $27) → `/upsell4/` (Unlimited Access $17) → `/thank-you/`.
+2026-12-03: Unlimited Access (772945) moved from order bump (add-on row switched off, not deleted) to upsell 4, after Golden Vision on all 8 paths of the conversion cockpit. The IPN connection covers all products.
 Thank-you page per upsell product (enter these as each add-on product's thank-you URL in the platform; each one shows "added to your order" and a Continue button to the next step):
-`/upsell/thank-you/` → continues to `/upsell2/` · `/upsell2/thank-you/` → `/upsell3/` · `/upsell3/thank-you/` → `/thank-you/`.
+`/upsell/thank-you/` → continues to `/upsell2/` · `/upsell2/thank-you/` → `/upsell3/` · `/upsell3/thank-you/` → `/upsell4/` · `/upsell4/thank-you/` → `/thank-you/`.
 Each page has a script with `ACCEPT` / `DECLINE` patterns left EMPTY and a session id read from `?upsell_session=` or `?session=`.
 When the platform is connected: set ACCEPT to its one-click "yes" URL pattern and DECLINE to the "no" pattern (both with `{sid}`), and make the
 page read the platform's own session parameter name. Register each page as the upsell page of the previous product. The owner's rule (2026-11-09):
