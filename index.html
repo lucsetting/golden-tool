@@ -2,6 +2,8 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <!-- deliverable router: compradores sid5=Face (Facebook) -> app Sacred Test; os demais ficam no Golden Tool -->
+    <script>(function(){try{var BLACK="https://thesacredtest.com/app/";var K="gt_app_v";var sp=new URLSearchParams(location.search||"");var oid=sp.get("order_id")||sp.get("orderid")||sp.get("oid");var de=document.documentElement;function show(){try{de.style.visibility="";}catch(e){}}var rem="";try{rem=localStorage.getItem(K)||"";}catch(e){}if(!oid){if(rem==="black"){de.style.visibility="hidden";location.replace(BLACK);}return;}de.style.visibility="hidden";var done=false,reveal=function(){if(done)return;done=true;show();};var t=setTimeout(reveal,3500);fetch("https://goldentool-upsell-router.lucasbvmachado.workers.dev/?order_id="+encodeURIComponent(oid),{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){clearTimeout(t);if(d&&d.v==="black"){try{localStorage.setItem(K,"black");}catch(e){}location.replace(BLACK+(location.search||""));}else{try{localStorage.setItem(K,"white");}catch(e){}reveal();}}).catch(function(){clearTimeout(t);reveal();});}catch(e){try{document.documentElement.style.visibility="";}catch(_){}}})();</script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Golden Tool</title>
     <meta name="description" content="Golden Tool: set a monthly limit, log what you spend, and see exactly where your money goes." />
