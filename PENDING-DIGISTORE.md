@@ -19,7 +19,8 @@ Reports → IPN in Digistore24 shows each call and its answer (`OK`). The buyer 
 An add-on bought in the same order unlocks in the app on the next sign-in with that address.
 
 ## Upsell pages (site) — wire when the products exist
-Pages: `/upsell/` (Golden Freedom $47) → `/upsell2/` (Golden Goals $37) → `/upsell3/` (Golden Vision $27) → `/upsell4/` (Unlimited Access $17) → `/thank-you/`.
+Pages: `/upsell/` (Golden Freedom $67, was $299) → `/upsell2/` (Golden Goals $27, was $97) → `/upsell3/` (Golden Vision $97.11, was $297) → `/upsell4/` (Unlimited Access $39, was $197) → `/thank-you/`.
+2026-12-03: prices changed in place on each product's single payment plan (772947 plan 1576046, 772948 plan 1576047, 772950 plan 1576049, 772945 plan 1576044), with "Display original price" on for the struck price.
 2026-12-03: Unlimited Access (772945) moved from order bump (add-on row switched off, not deleted) to upsell 4, after Golden Vision on all 8 paths of the conversion cockpit. The IPN connection covers all products.
 Thank-you page per upsell product (enter these as each add-on product's thank-you URL in the platform; each one shows "added to your order" and a Continue button to the next step):
 `/upsell/thank-you/` → continues to `/upsell2/` · `/upsell2/thank-you/` → `/upsell3/` · `/upsell3/thank-you/` → `/upsell4/` · `/upsell4/thank-you/` → `/thank-you/`.

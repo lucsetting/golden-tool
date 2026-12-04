@@ -15,7 +15,7 @@ export interface ModuleDef {
 
 export const MODULES: Record<ModuleKind, ModuleDef> = {
   debts: {
-    kind: 'debts', name: 'Golden Freedom', about: 'Payoff plan, what-if and payments', price: '$47',
+    kind: 'debts', name: 'Golden Freedom', about: 'Payoff plan, what-if and payments', price: '$67',
     includes: [
       'One payoff plan for all your debts, with the month each one reaches zero and a chart of the balance going down',
       'Snowball and avalanche side by side, with the date and the total interest of each',
@@ -27,7 +27,7 @@ export const MODULES: Record<ModuleKind, ModuleDef> = {
     checkoutUrl: 'https://www.digistore24.com/product/PLACEHOLDER-DEBTS',
   },
   goals: {
-    kind: 'goals', name: 'Golden Goals', about: 'Goals, automatic plan and challenges', price: '$37',
+    kind: 'goals', name: 'Golden Goals', about: 'Goals, automatic plan and challenges', price: '$27',
     includes: [
       'Goals with a target, an optional deadline and the amount to set aside per month',
       'A history of contributions for each goal, with a chart of what is saved against the pace for the deadline',
@@ -39,7 +39,7 @@ export const MODULES: Record<ModuleKind, ModuleDef> = {
     checkoutUrl: 'https://www.digistore24.com/product/PLACEHOLDER-GOALS',
   },
   reports: {
-    kind: 'reports', name: 'Golden Vision', about: 'Trends, net worth and yearly report', price: '$27',
+    kind: 'reports', name: 'Golden Vision', about: 'Trends, net worth and yearly report', price: '$97.11',
     includes: [
       'Trends: twelve months of every category, and a notice when one is far above its usual level',
       'A forecast of where the year ends at your current pace',
