@@ -27,3 +27,14 @@ Each page has a script with `ACCEPT` / `DECLINE` patterns left EMPTY and a sessi
 When the platform is connected: set ACCEPT to its one-click "yes" URL pattern and DECLINE to the "no" pattern (both with `{sid}`), and make the
 page read the platform's own session parameter name. Register each page as the upsell page of the previous product. The owner's rule (2026-11-09):
 no visible mention of the payment platform anywhere on the site until the product is live there; CTAs point to `#checkout` until then.
+
+## Golden Tool checkout (live 2026-12-03)
+- Four payment plans on product 772944: $27 (1576043), $47 (1591864), $77 (1591865), $100 (1591866).
+  The sales page links each amount to `https://www.checkout-ds24.com/product/772944?plan=<id>&hide_plans`, so the buyer only sees that amount.
+- Order form "Golden Tool checkout" (Cart Builder, id 257600) is assigned to the product (product → Order form tab).
+  Its custom CSS is `digistore/checkout.css` in this repository: no product name, no top header ("Checkout by" + steps bar),
+  "Your order is reserved for" above a 10-minute countdown (Countdown component, "Time after last visit"; at zero it only shows 00:00).
+- Product settings: company field off (no "I order as Private/Business"), phone number always asked (optional field, `address_phone_no` in the IPN).
+- Delivery no longer depends on product names: the function secret `DIGISTORE_PRODUCT_MAP` maps product ids to access
+  (tested 2026-12-03 with a nameless product).
+- Several order forms per product are possible (`/product/772944/<form id>`); not used, one form covers all four plans.

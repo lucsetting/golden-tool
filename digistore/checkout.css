@@ -1,0 +1,56 @@
+/* Golden Tool checkout: black and white like thegoldentool.us, gold from the product image */
+body, #page { background: #F5F5F7 !important; }
+#page, #page * { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important; }
+
+/* No product name anywhere on the form: buyers already know what they are buying */
+.product-headline,
+.product-list-item strong,
+.product-list-item .delivery_desc { display: none !important; }
+
+/* Header styles (kept in case the header comes back) */
+.header-image--main { padding: 14px 0 10px !important; height: auto !important; }
+.header-image--main .main-logo img { max-height: 30px !important; width: auto !important; }
+.header-image--bar { background: #0B0B0C !important; background-image: none !important; }
+.header-image--bar li { color: #fff !important; font-weight: 500 !important; }
+
+/* Countdown: one black card, minutes and seconds only */
+.pgb-countdown { max-width: 360px; margin: 24px auto 4px !important; padding: 14px 8px 12px !important; background: #0B0B0C; border-radius: 16px; box-shadow: 0 10px 30px rgba(11, 11, 12, .18); }
+.pgb-countdown-container { margin: 0 auto !important; }
+.pgb-countdown-container tr td:nth-child(-n+2) { display: none !important; }
+.pgb-countdown .countdown-time { color: #F2C14E !important; font-size: 46px !important; line-height: 1 !important; font-weight: 600 !important; letter-spacing: -.02em; }
+.pgb-countdown .countdown-time-separator { color: #F2C14E !important; font-size: 34px !important; line-height: 1 !important; }
+.pgb-countdown .countdown-subtitle { color: rgba(255, 255, 255, .62) !important; font-size: 11px !important; letter-spacing: .12em; text-transform: uppercase; }
+
+/* Product row: the image carries it, bigger and rounded */
+.product_row img, .ds-orderform-product-list img { width: 96px !important; height: 96px !important; max-width: none !important; object-fit: cover; border-radius: 14px !important; }
+.product_row td { vertical-align: middle !important; }
+
+/* Cards */
+fieldset.order-summary, .ds-orderform-product-list, .payment-methods-root fieldset, ds-orderform-input-address fieldset, .container-summary-button { border-radius: 16px !important; }
+
+/* Total */
+.total-row-final .value-total, .total-row-final .value-total span { color: #0B0B0C !important; font-weight: 700 !important; }
+
+/* Inputs */
+#page input[type=text], #page input[type=email], #page input[type=tel], #page select { border-radius: 10px !important; border-color: #D9D9DE !important; }
+#page input:focus, #page select:focus { border-color: #0B0B0C !important; box-shadow: 0 0 0 3px rgba(11, 11, 12, .08) !important; }
+
+/* Payment method: selected tile in black */
+.payment-item { border-radius: 12px !important; }
+.payment-item.active { border-color: #0B0B0C !important; box-shadow: 0 0 0 1px #0B0B0C !important; background: #fff !important; }
+
+/* Buy button: black, rounded, gold arrow */
+.buy-button-container button { background: #0B0B0C !important; border: 0 !important; border-radius: 14px !important; min-height: 58px !important; font-size: 17px !important; font-weight: 600 !important; letter-spacing: .01em; text-transform: none !important; box-shadow: 0 10px 24px rgba(11, 11, 12, .22) !important; }
+.buy-button-container button:hover { background: #242428 !important; }
+.buy-button-container .button-inner span::after { content: " \2192"; color: #F2C14E; }
+
+/* Header trust line in ink instead of Digistore blue */
+.main-features li { color: #0B0B0C !important; }
+.main-features svg, .main-features svg path { fill: #0B0B0C !important; color: #0B0B0C !important; }
+
+/* Line above the timer: stacked, big enough to read on a phone */
+.pgb-countdown { flex-direction: column !important; align-items: center !important; justify-content: center !important; }
+.pgb-countdown::before { content: "Your order is reserved for"; display: block; width: 100%; text-align: center; color: #fff; font-size: 20px; font-weight: 600; line-height: 1.25; letter-spacing: -.005em; margin: 4px 0 10px; }
+
+/* No top header: no "Checkout by digistore24", no Contact/Payment/Done bar (footer keeps the Digistore24 notice) */
+.header-image-default { display: none !important; }
