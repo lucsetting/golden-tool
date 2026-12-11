@@ -25,10 +25,12 @@ npx supabase login
 npx supabase link --project-ref YOUR-PROJECT-REF
 npx supabase secrets set \
   DIGISTORE_IPN_PASSPHRASE='the-passphrase-you-set-in-digistore24' \
-  RESEND_API_KEY='a-resend-key-that-can-send'
+  RESEND_API_KEY='the-golden-tool-resend-key'
 ```
 
-Optional: `DIGISTORE_PRODUCT_MAP='{"12345":"app","12346":"debts"}'` (see above) and `ACCESS_EMAIL_FROM` (default `Golden Tool <office@nevian.io>`; the domain must be verified in Resend). `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
+Each product sends from its own domain with its own Resend key. `RESEND_API_KEY` is Golden Tool's: a "Sending access" key limited to thegoldentool.us.
+
+Optional: `DIGISTORE_PRODUCT_MAP='{"12345":"app","12346":"debts"}'` (see above) and `ACCESS_EMAIL_FROM` (default `Golden Tool <office@thegoldentool.us>`; the domain must be verified in Resend and match the key). Replies go to office@nevian.io. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
 
 Testing without a passphrase: leave `DIGISTORE_IPN_PASSPHRASE` empty and set `ALLOW_UNSIGNED_IPN=true`. Remove it before launch.
 
