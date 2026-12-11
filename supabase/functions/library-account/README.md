@@ -1,0 +1,33 @@
+# library-account
+
+The account of the Library of The Sacred Test (`thesacredtest.com/app`, ADR 0004 of lucsetting/sacred-test-site). Only a Comprador da Library (`public.library_buyers`) has an account. The first password is created only through a Link de senha (`public.library_password_links`), which `digistore-ipn` puts in the E-mail da Library: whoever knows a buyer's email cannot create the password for them. Accounts live in this project's Supabase Auth, shared with the Golden Tool app; no Supabase Auth email is ever sent for The Sacred Test.
+
+`POST` JSON `{action, ...}`, from the Library (cross-origin: every answer carries `access-control-allow-origin: *`, `OPTIONS` answers `204`).
+
+| Action | Answer |
+|---|---|
+| `link` `{token}` | `200 {email}`: the link can still create the password (the Library fills the email in). `404 {error:"invalid"}` unknown token, `410 {error:"used"}` the password was already created, `403 {error:"refunded"}` the buyer is `refunded`. |
+| `set_password` `{token, password}` | `200 {email}`: the Auth account is created with the email confirmed, or, when an account with that email already exists (the Golden Tool app's included), its password changes. Every link of that email stops working and `password_set_at` is set. The Library then signs in with email and password. `400 {error:"weak"}` shorter than 6 (the project's minimum); link errors as above. |
+| anything else | `400`; not `POST`: `405`; database or Auth failure: `500 {error:"server"}` |
+
+A link is looked up by the SHA-256 of its token; the token itself is never stored. Logs never carry an address, a token or a password.
+
+## Deploy
+
+Create the tables and the function first (sections 4 to 6 of `supabase/schema.sql`, in the SQL editor), then:
+
+```bash
+npx supabase functions deploy library-account --no-verify-jwt
+```
+
+No Supabase token check: the buyer has no session yet. `supabase/config.toml` sets `verify_jwt = false` for this function, so any deploy from the repository root keeps it off; `--no-verify-jwt` does the same. The token of the Link de senha is the proof. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
+
+URL used by the Library: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/library-account`
+
+## Local test
+
+```bash
+node supabase/functions/digistore-ipn/test.mjs
+```
+
+Needs `deno`. The last block of that file runs this function against a stand-in for the database and Auth that keeps what it writes: a valid, unknown, used and refunded link, a short password, a new account, an account that already existed. Run it before each deploy.

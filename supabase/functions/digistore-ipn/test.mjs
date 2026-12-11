@@ -1,8 +1,9 @@
 // Runs index.ts locally (needs deno) against a stand-in for Resend and for the database, and checks each case.
-// Usage: node supabase/functions/digistore-ipn/test.mjs   -> prints "ipn test OK" and "lead test OK" (sacred-lead, at the end) or throws.
+// Usage: node supabase/functions/digistore-ipn/test.mjs   -> prints "ipn test OK", "lead test OK" (sacred-lead) and
+// "library-account test OK" (at the end) or throws.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,9 +12,12 @@ const PASS = 'local-test-passphrase'
 const calls = [] // every request the function makes: { method, path, headers, body }
 let resendStatus = 200
 let resendBody = '{}'
-// The stand-in sacred_leads (Leads saved from /thrive by sacred-lead): email -> name. Looking up DB_DOWN fails like a database error.
-const LEADS = { 'lead@example.com': 'Mary Ann' }
+// The stand-in sacred_leads (Leads saved from /thrive by sacred-lead): email -> name. Looking up DB_DOWN fails like a database error;
+// so does saving WRITE_DOWN as a Comprador da Library.
 const DB_DOWN = 'dbdown@example.com'
+const WRITE_DOWN = 'writedown@example.com'
+const LEADS = { 'lead@example.com': 'Mary Ann', [WRITE_DOWN]: 'Wes' }
+const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 const stub = createServer((req, res) => {
   let raw = ''
   req.on('data', (c) => (raw += c)).on('end', () => {
@@ -25,6 +29,7 @@ const stub = createServer((req, res) => {
       if (email === DB_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
       return res.writeHead(200, json).end(JSON.stringify(email in LEADS ? [{ name: LEADS[email] }] : []))
     }
+    if (u.pathname === '/rest/v1/library_buyers' && JSON.parse(raw || '{}').email === WRITE_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
     res.writeHead(req.url === '/emails' ? resendStatus : 201, json).end(req.url === '/emails' ? resendBody : '{}')
   })
 })
@@ -86,8 +91,20 @@ try {
   // A Lead of The Sacred Test pays with the email given at /thrive: the E-mail da Library, from The Sacred Test with its own key.
   // The Lead is looked up with the service role. The name is the Lead's, not the checkout's. Nothing of Nevian, Golden Tool or the company.
   r = await ipn({ ...sale, email: 'lead@example.com', order_id: 'ORDER2' })
-  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length, r.lookups.length], [200, 'OK', 1, 0, 1])
+  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length, r.lookups.length], [200, 'OK', 1, 2, 1])
   assert.equal(r.lookups[0].headers.authorization, 'Bearer test-role')
+  // The Lead becomes a Comprador da Library with the Lead's name. Upserted by email: Digistore24 calling again never makes a second one.
+  const [buyer, saved] = r.db
+  const bu = new URL(buyer.path, 'http://x')
+  assert.deepEqual([buyer.method, bu.pathname, bu.searchParams.get('on_conflict')], ['POST', '/rest/v1/library_buyers', 'email'])
+  assert.match(buyer.headers.prefer, /resolution=merge-duplicates/)
+  assert.equal(buyer.headers.authorization, 'Bearer test-role')
+  assert.deepEqual(Object.keys(buyer.body).sort(), ['email', 'name', 'order_id', 'source', 'updated_at'])
+  assert.deepEqual([buyer.body.email, buyer.body.name, buyer.body.source, buyer.body.order_id], ['lead@example.com', 'Mary Ann', 'lead', 'ORDER2'])
+  // And a Link de senha: in the database only the SHA-256 of the token that the email carries.
+  assert.deepEqual([saved.method, new URL(saved.path, 'http://x').pathname], ['POST', '/rest/v1/library_password_links'])
+  assert.deepEqual(Object.keys(saved.body).sort(), ['email', 'token_hash'])
+  assert.equal(saved.body.email, 'lead@example.com')
   const lib = r.emails[0]
   assert.deepEqual(lib.body.to, ['lead@example.com'])
   assert.equal(lib.headers.authorization, 'Bearer sacred-key')
@@ -95,9 +112,15 @@ try {
   assert.equal(lib.body.from, 'The Sacred Test <support@thesacredtest.com>')
   assert.equal(lib.body.reply_to, 'support@thesacredtest.com')
   assert.equal(lib.body.subject, 'Your Library is ready')
-  const link = 'https://thesacredtest.com/app/welcome/#name=Mary%20Ann&email=lead%40example.com'
-  assert.ok(lib.body.text.includes(link), 'the personal Library link in the text')
-  assert.equal(lib.body.html.split(`href="${link}"`).length - 1, 2, 'a button and a plain link to the personal Library link')
+  // The button opens "Create your password" with the token only: never the name or the email in the address.
+  const token = (lib.body.text.match(/https:\/\/thesacredtest\.com\/app\/welcome\/#link=([A-Za-z0-9_-]+)\s/) ?? [])[1]
+  assert.ok(token, 'the Link de senha in the text')
+  assert.equal(Buffer.from(token, 'base64url').length, 32, '32 random bytes')
+  assert.equal(saved.body.token_hash, sha256(token))
+  const link = `https://thesacredtest.com/app/welcome/#link=${token}`
+  assert.equal(lib.body.html.split(`href="${link}"`).length - 1, 2, 'a button and a plain link to the Link de senha')
+  assert.match(lib.body.html, />Create my password</)
+  for (const part of [lib.body.text, lib.body.html]) assert.doesNotMatch(part, /#name=|email=|No password/)
   for (const part of [lib.body.text, lib.body.html]) assert.match(part, /Hi Mary Ann,/)
   for (const part of [lib.body.subject, lib.body.text, lib.body.html, lib.body.from, lib.body.reply_to]) assert.doesNotMatch(part, /nevian/i)
   for (const part of [lib.body.text, lib.body.html]) assert.doesNotMatch(part, /golden tool|LLC|Cheyenne/i)
@@ -106,6 +129,12 @@ try {
   r = await ipn({ ...sale, email: '  LEAD@Example.COM ', order_id: 'ORDER3' })
   assert.deepEqual([r.status, r.emails.length, r.emails[0].headers['idempotency-key']], [200, 1, 'library-ORDER3'])
   assert.deepEqual(r.emails[0].body.to, ['lead@example.com'])
+  assert.equal(r.db[0].body.email, 'lead@example.com')
+  assert.ok(!r.emails[0].body.text.includes(token), 'each email carries a new Link de senha')
+
+  // Saving the Comprador da Library fails: not OK (Digistore24 calls again), no Link de senha, no email.
+  r = await ipn({ ...sale, email: WRITE_DOWN, order_id: 'ORDER5' })
+  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length], [500, 'DB error', 0, 1])
 
   // The lookup fails: not OK (Digistore24 calls again) and no email at all, not even the Golden Tool one.
   r = await ipn({ ...sale, email: DB_DOWN, order_id: 'ORDER4' })
@@ -157,6 +186,7 @@ try {
   assert.match(out, /email=library sent order=ORDER2 /)
   assert.match(out, /email failed email=library order=ORDER2 retry=false: 409/)
   assert.doesNotMatch(out, /example\.com/i)
+  assert.ok(!out.includes(token), 'never the Link de senha in the log')
 
   console.log('ipn test OK')
 } catch (e) {
@@ -248,5 +278,158 @@ try {
     throw e
   } finally {
     lead.kill(); db.close()
+  }
+}
+
+// library-account (../library-account/index.ts): the Library's account actions. A stand-in for the database and Supabase Auth
+// that keeps what the function writes, on its own port.
+{
+  const sha = (s) => createHash('sha256').update(s).digest('hex')
+  let links // the stand-in library_password_links: { email, token_hash, used_at }
+  let buyers // the stand-in library_buyers: { email, name, status, source, password_set_at }
+  let users // the stand-in auth.users: { id, email, password, email_confirm }
+  const requests = [] // every request the function makes: { method, path, headers, body }
+  const GIL_ID = '6f1c2a4e-1b7d-4c39-9a52-0d8e7f3b2c11'
+  function reset() {
+    links = [
+      { email: 'mary@example.com', token_hash: sha('mary-link-1'), used_at: null },
+      { email: 'mary@example.com', token_hash: sha('mary-link-2'), used_at: null },
+      { email: 'joe@example.com', token_hash: sha('joe-link'), used_at: null },
+      { email: 'gt@example.com', token_hash: sha('gt-link'), used_at: null },
+      { email: 'refunded@example.com', token_hash: sha('refunded-link'), used_at: null },
+    ]
+    buyers = [
+      { email: 'mary@example.com', name: 'Mary', status: 'active', source: 'lead', password_set_at: null },
+      { email: 'joe@example.com', name: 'Joe', status: 'active', source: 'import', password_set_at: null },
+      { email: 'gt@example.com', name: 'Gil', status: 'active', source: 'lead', password_set_at: null },
+      { email: 'refunded@example.com', name: 'Ron', status: 'refunded', source: 'lead', password_set_at: null },
+    ]
+    // Gil already has an account in the Golden Tool app, with another password.
+    users = [{ id: GIL_ID, email: 'gt@example.com', password: 'golden-tool-password', email_confirm: false }]
+  }
+  // PostgREST filters as supabase-js sends them: col=eq.value, col=is.null.
+  const matches = (row, params) => [...params].every(([k, v]) => k === 'select' || k === 'on_conflict' || (v === 'is.null' ? row[k] === null : v.startsWith('eq.') ? String(row[k]) === v.slice(3) : true))
+  const server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c)).on('end', () => {
+      const body = JSON.parse(raw || 'null')
+      requests.push({ method: req.method, path: req.url, headers: req.headers, body })
+      const u = new URL(req.url, 'http://x')
+      const send = (status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(value === undefined ? '' : JSON.stringify(value))
+      const table = { '/rest/v1/library_password_links': links, '/rest/v1/library_buyers': buyers }[u.pathname]
+      if (table && req.method === 'GET') return send(200, table.filter((row) => matches(row, u.searchParams)))
+      if (table && req.method === 'PATCH') { for (const row of table.filter((r) => matches(r, u.searchParams))) Object.assign(row, body); return send(204) }
+      if (u.pathname === '/rest/v1/rpc/library_auth_user_id') return send(200, users.find((x) => x.email === body.p_email)?.id ?? null)
+      if (req.method === 'POST' && u.pathname === '/auth/v1/admin/users') {
+        if (users.some((x) => x.email === body.email)) return send(422, { code: 422, error_code: 'email_exists', msg: 'A user with this email address has already been registered' })
+        const user = { id: randomUUID(), ...body }
+        users.push(user)
+        return send(200, user)
+      }
+      const id = u.pathname.match(/^\/auth\/v1\/admin\/users\/([^/]+)$/)?.[1]
+      if (req.method === 'PUT' && id) {
+        const user = users.find((x) => x.id === id)
+        if (!user) return send(404, { msg: 'User not found' })
+        Object.assign(user, body)
+        return send(200, user)
+      }
+      send(404, { message: `stand-in has no ${req.method} ${u.pathname}` })
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const file = join(dirname(fileURLToPath(import.meta.url)), '..', 'library-account', 'index.ts')
+  const fn = spawn('deno', ['eval', '--ext=ts', `const s = Deno.serve; (Deno as any).serve = (h: any) => s({ port: 8002 }, h); await import(${JSON.stringify(`file://${file}`)})`], {
+    env: { ...process.env, DENO_NO_PACKAGE_JSON: '1', SUPABASE_URL: `http://127.0.0.1:${server.address().port}`, SUPABASE_SERVICE_ROLE_KEY: 'test-role' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let fnOut = ''
+  fn.stdout.on('data', (d) => (fnOut += d)); fn.stderr.on('data', (d) => (fnOut += d))
+  const fnUrl = 'http://127.0.0.1:8002/'
+  for (let i = 0; ; i++) {
+    try { await fetch(fnUrl); break } catch { if (i > 100) throw new Error(`library-account did not start:\n${fnOut}`); await new Promise((r) => setTimeout(r, 200)) }
+  }
+  // What the Library sends: a JSON POST from thesacredtest.com.
+  async function call(body, method = 'POST') {
+    requests.length = 0
+    const res = await fetch(fnUrl, { method, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined, headers: { 'content-type': 'application/json', origin: 'https://thesacredtest.com' } })
+    const text = await res.text()
+    return { status: res.status, json: text ? JSON.parse(text) : null, cors: res.headers.get('access-control-allow-origin'), headers: res.headers }
+  }
+  try {
+    reset()
+    // The browser asks first (JSON from another origin): allowed from anywhere.
+    let r = await call(null, 'OPTIONS')
+    assert.deepEqual([r.status, r.cors], [204, '*'])
+    assert.match(r.headers.get('access-control-allow-headers') ?? '', /content-type/i)
+
+    // link: a valid Link de senha gives its email, to fill the "Create your password" screen. Looked up by the token's hash.
+    r = await call({ action: 'link', token: 'mary-link-1' })
+    assert.deepEqual([r.status, r.json, r.cors], [200, { email: 'mary@example.com' }, '*'])
+    assert.ok(requests.some((q) => q.path.includes(`token_hash=eq.${sha('mary-link-1')}`) && q.headers.authorization === 'Bearer test-role'))
+    assert.ok(!requests.some((q) => q.path.includes('mary-link-1')), 'never the token itself')
+    // An unknown or missing token: invalid.
+    for (const token of ['not-a-link', '', undefined, 42]) {
+      r = await call({ action: 'link', token })
+      assert.deepEqual([r.status, r.json], [404, { error: 'invalid' }], String(token))
+    }
+    // A refunded Comprador da Library: refused.
+    r = await call({ action: 'link', token: 'refunded-link' })
+    assert.deepEqual([r.status, r.json], [403, { error: 'refunded' }])
+
+    // set_password: shorter than the project's minimum (6) is refused, nothing changes.
+    r = await call({ action: 'set_password', token: 'mary-link-1', password: '12345' })
+    assert.deepEqual([r.status, r.json, users.length], [400, { error: 'weak' }, 1])
+    assert.equal(links[0].used_at, null)
+
+    // A Comprador da Library without an account: the account is created with the email already confirmed, every link of
+    // that email stops working, and the Library can sign in. Other emails' links stay valid.
+    r = await call({ action: 'set_password', token: 'mary-link-1', password: 'amen-123' })
+    assert.deepEqual([r.status, r.json], [200, { email: 'mary@example.com' }])
+    const mary = users.find((x) => x.email === 'mary@example.com')
+    assert.deepEqual([mary.password, mary.email_confirm], ['amen-123', true])
+    assert.ok(requests.filter((q) => q.path.startsWith('/auth/v1/admin/')).every((q) => q.headers.authorization === 'Bearer test-role'))
+    assert.ok(links.filter((l) => l.email === 'mary@example.com').every((l) => l.used_at), 'both of her links are used')
+    assert.equal(links.find((l) => l.email === 'joe@example.com').used_at, null)
+    assert.ok(Math.abs(Date.parse(buyers[0].password_set_at) - Date.now()) < 60_000, 'password_set_at is now')
+    assert.equal(buyers[1].password_set_at, null)
+
+    // A used link: link and set_password say so, and the password does not change.
+    for (const token of ['mary-link-1', 'mary-link-2']) {
+      r = await call({ action: 'link', token })
+      assert.deepEqual([r.status, r.json], [410, { error: 'used' }])
+      r = await call({ action: 'set_password', token, password: 'someone-else' })
+      assert.deepEqual([r.status, r.json], [410, { error: 'used' }])
+    }
+    assert.equal(mary.password, 'amen-123')
+    // Invalid or refunded: no password either.
+    r = await call({ action: 'set_password', token: 'not-a-link', password: 'amen-123' })
+    assert.deepEqual([r.status, r.json], [404, { error: 'invalid' }])
+    r = await call({ action: 'set_password', token: 'refunded-link', password: 'amen-123' })
+    assert.deepEqual([r.status, r.json, users.some((x) => x.email === 'refunded@example.com')], [403, { error: 'refunded' }, false])
+
+    // Someone who already has an account with the same email (the Golden Tool app): the password changes to the new one,
+    // no second account.
+    r = await call({ action: 'set_password', token: 'gt-link', password: 'library-pass' })
+    assert.deepEqual([r.status, r.json], [200, { email: 'gt@example.com' }])
+    assert.deepEqual(users.filter((x) => x.email === 'gt@example.com').map((x) => [x.id, x.password, x.email_confirm]), [[GIL_ID, 'library-pass', true]])
+    assert.ok(!requests.some((q) => q.method === 'POST' && q.path === '/auth/v1/admin/users'), 'no account created')
+
+    // Anything else: refused.
+    r = await call({ action: 'nothing' })
+    assert.deepEqual([r.status, r.json], [400, { error: 'unknown_action' }])
+    for (const bad of ['not json', '[]', 'null']) assert.equal((await call(bad)).status, 400, bad)
+    r = await call(null, 'GET')
+    assert.equal(r.status, 405)
+
+    // The log never has an address, a token or a password.
+    await new Promise((r) => setTimeout(r, 300))
+    assert.doesNotMatch(fnOut, /example\.com|mary-link|amen-123|library-pass/)
+
+    console.log('library-account test OK')
+  } catch (e) {
+    console.error(fnOut)
+    throw e
+  } finally {
+    fn.kill(); server.close()
   }
 }

@@ -1,5 +1,5 @@
-// Digistore24 IPN -> Golden Tool: the access email for the app itself (the E-mail da Library when the buyer is a Lead of
-// The Sacred Test), entitlements for the add-ons.
+// Digistore24 IPN -> Golden Tool: the access email for the app itself (when the buyer is a Lead of The Sacred Test: the
+// Comprador da Library, a Link de senha and the E-mail da Library instead), entitlements for the add-ons.
 // Contract (Digistore24 IPN guide + official ipn_receiver.php example):
 //   https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf
 //   https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php
@@ -10,6 +10,8 @@
 // - Response body must be the text "OK".
 // ponytail: nested/array params (key[sub]) are signed under their literal key; Digistore24 does not send them for these events.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
+import { type EmailError, esc, sendEmail, type Sender } from '../_shared/resend.ts'
+import { createPasswordLink, libraryEmail, SACRED_TEST } from '../_shared/sacred-test.ts'
 
 // 'app' is Golden Tool itself: it writes no entitlement, its payment sends the access email (or the E-mail da Library).
 // 'lifetime' is Unlimited Access: the included access of the app never ends.
@@ -65,42 +67,7 @@ function productMap(): Record<string, Kind> {
   }
 }
 
-const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
-
-// Each product sends from its own domain with its own Resend key (a key that can send only from that domain).
-type Sender = { keyEnv: string; fromEnv: string; from: string; replyTo: string }
 const GOLDEN_TOOL: Sender = { keyEnv: 'RESEND_API_KEY', fromEnv: 'ACCESS_EMAIL_FROM', from: 'Golden Tool <office@thegoldentool.us>', replyTo: 'office@nevian.io' }
-const SACRED_TEST: Sender = { keyEnv: 'SACRED_TEST_RESEND_API_KEY', fromEnv: 'SACRED_TEST_EMAIL_FROM', from: 'The Sacred Test <support@thesacredtest.com>', replyTo: 'support@thesacredtest.com' }
-const LIBRARY_URL = 'https://thesacredtest.com/app/welcome/'
-type EmailError = { retry: boolean; msg: string }
-
-/** Sends one email through Resend. Returns undefined when sent, otherwise what went wrong and whether trying again can help. */
-async function sendEmail(sender: Sender, idempotencyKey: string, email: { to: string; subject: string; text: string; html: string }): Promise<EmailError | undefined> {
-  const key = Deno.env.get(sender.keyEnv)
-  if (!key) return { retry: true, msg: `${sender.keyEnv} not set` }
-  try {
-    const res = await fetch(Deno.env.get('RESEND_API_URL') ?? 'https://api.resend.com/emails', {
-      method: 'POST',
-      // The key makes a repeated call for the same order (a Digistore24 retry) send nothing twice.
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
-      body: JSON.stringify({
-        from: Deno.env.get(sender.fromEnv) ?? sender.from,
-        to: [email.to], reply_to: sender.replyTo, subject: email.subject, text: email.text, html: email.html,
-      }),
-    })
-    if (res.ok) return undefined
-    const body = await res.text()
-    // 422 is Resend refusing the message itself (an address that cannot receive). A 409 other than
-    // concurrent_idempotent_requests is the order's idempotency key already used for another message (Digistore24 calling
-    // again after the Lead changed their name): the first email went out. Either way the same call again fails the same way.
-    // Anything else (service down, rate limit, a key that stopped working, the first call with this key still sending) can
-    // succeed later, so Digistore24 must call again.
-    const final = res.status === 422 || (res.status === 409 && !body.includes('concurrent_idempotent_requests'))
-    return { retry: !final, msg: `${res.status} ${body.slice(0, 200)}` }
-  } catch (e) {
-    return { retry: true, msg: String(e) }
-  }
-}
 
 /** The Golden Tool access email. */
 function sendAccessEmail(to: string, firstName: string, orderId: string): Promise<EmailError | undefined> {
@@ -131,39 +98,6 @@ Golden Tool is a product of Nevian Enterprise LLC, 525 Randall Ave, Ste 100-865,
 <tr><td style="padding:24px 32px 32px;font-size:12px;line-height:1.5;color:#6e6e73">Order ${esc(orderId)}<br>Golden Tool is a product of Nevian Enterprise LLC, 525 Randall Ave, Ste 100-865, Cheyenne, WY 82001, United States.</td></tr>
 </table></td></tr></table></body></html>`
   return sendEmail(GOLDEN_TOOL, `access-${orderId}`, { to, subject: 'Your Golden Tool access', text, html })
-}
-
-/** The E-mail da Library, for a Lead of The Sacred Test: the personal link opens the Library with the Lead's name and email.
- *  Only The Sacred Test in it: no Nevian, no Golden Tool, no company footer. */
-function sendLibraryEmail(to: string, name: string, orderId: string): Promise<EmailError | undefined> {
-  // Built only from encodeURIComponent output, which has no character to escape in an HTML attribute or text.
-  const link = `${LIBRARY_URL}#name=${encodeURIComponent(name)}&email=${encodeURIComponent(to)}`
-  const hi = name ? `Hi ${name},` : 'Hi,'
-  const text = `${hi}
-
-Thank you for your order. Your Library is ready, and it opens with your name on it.
-
-Open your Library: ${link}
-
-No password. Nothing to download. It opens right in your browser.
-To come back later, type thesacredtest.com/app in your browser.
-
-Need help? Reply to this email.
-
-Order ${orderId}
-`
-  const html = `<!doctype html><html lang="en"><body style="margin:0;padding:0;background:#f5f5f7">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f5f5f7"><tr><td align="center" style="padding:32px 16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #e5e5e7;border-radius:12px;font-family:Georgia,'Times New Roman',serif;color:#1a1206">
-<tr><td style="padding:32px 32px 8px;font-size:15px;font-weight:600">The Sacred Test</td></tr>
-<tr><td style="padding:8px 32px 0;font-size:24px;line-height:1.25;font-weight:600">Your Library is ready</td></tr>
-<tr><td style="padding:16px 32px 0;font-size:16px;line-height:1.5">${esc(hi)}<br>Thank you for your order. Your Library opens with your name on it. Tap the button below.</td></tr>
-<tr><td style="padding:24px 32px 0"><a href="${link}" style="display:inline-block;background:#e0a91d;color:#1a1206;text-decoration:none;font-size:16px;font-weight:600;padding:14px 28px;border-radius:10px">Open My Library</a></td></tr>
-<tr><td style="padding:24px 32px 0;font-size:16px;line-height:1.5">No password. Nothing to download. It opens right in your browser.<br>To come back later, type <b>thesacredtest.com/app</b> in your browser.</td></tr>
-<tr><td style="padding:24px 32px 0;font-size:14px;line-height:1.5;color:#6e6e73">Button not working? Copy this link: <a href="${link}" style="color:#6e6e73;word-break:break-all">${link}</a><br>Need help? Reply to this email.</td></tr>
-<tr><td style="padding:24px 32px 32px;font-size:12px;line-height:1.5;color:#6e6e73">Order ${esc(orderId)}</td></tr>
-</table></td></tr></table></body></html>`
-  return sendEmail(SACRED_TEST, `library-${orderId}`, { to, subject: 'Your Library is ready', text, html })
 }
 
 Deno.serve(async (req) => {
@@ -212,9 +146,23 @@ Deno.serve(async (req) => {
       console.log(`ipn db error looking up the lead order=${order_id}: ${error.message}`)
       return fail(500, 'DB error')
     }
-    const { emailKind, bad } = lead
-      ? { emailKind: 'library', bad: await sendLibraryEmail(email, lead.name ?? '', order_id) }
-      : { emailKind: 'golden_tool', bad: await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id) }
+    let emailKind = 'golden_tool'
+    let bad: EmailError | undefined
+    if (lead) {
+      // The Lead becomes a Comprador da Library (one row per email, so a Digistore24 retry adds none) and gets a Link de senha
+      // in the E-mail da Library. Each call makes a new link; a retry's email is held back by the idempotency key.
+      emailKind = 'library'
+      const name = lead.name ?? ''
+      const saved = await db.from('library_buyers').upsert({ email, name, source: 'lead', order_id, updated_at: new Date().toISOString() }, { onConflict: 'email' })
+      const link = saved.error ? { error: saved.error.message } : await createPasswordLink(db, email)
+      if ('error' in link) {
+        console.log(`ipn db error saving the Comprador da Library order=${order_id}: ${link.error}`)
+        return fail(500, 'DB error') // nothing sent: Digistore24 retries
+      }
+      bad = await sendEmail(SACRED_TEST, `library-${order_id}`, libraryEmail(email, name, order_id, link.url))
+    } else {
+      bad = await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id)
+    }
     if (bad) {
       console.log(`ipn email failed email=${emailKind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
       return bad.retry ? fail(500, 'Email error') : OK() // non-OK so Digistore24 retries

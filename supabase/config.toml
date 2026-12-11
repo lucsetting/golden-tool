@@ -1,7 +1,11 @@
-# Read by `supabase functions deploy`: both functions are called without a Supabase token.
+# Read by `supabase functions deploy`: these functions are called without a Supabase token.
 # sacred-lead: the beacon from thesacredtest.com/thrive. digistore-ipn: Digistore24 (checked by sha_sign instead).
+# library-account: the Library at thesacredtest.com/app, before the buyer has a session (a Link de senha token instead).
 [functions.sacred-lead]
 verify_jwt = false
 
 [functions.digistore-ipn]
+verify_jwt = false
+
+[functions.library-account]
 verify_jwt = false

@@ -35,3 +35,40 @@ create table if not exists public.sacred_leads (
   updated_at timestamptz not null default now()
 );
 alter table public.sacred_leads enable row level security;
+
+-- 4) Compradores da Library of The Sacred Test (ADR 0004 of sacred-test-site): the Lead who paid (written by digistore-ipn)
+--    or an imported buyer. Email trimmed and in lowercase. password_set_at stays null until the Library password is created.
+--    Only the service role writes; a signed-in buyer reads their own row (the Library shows the name from it).
+create table if not exists public.library_buyers (
+  email text primary key check (email = lower(btrim(email))),
+  name text not null default '',
+  status text not null default 'active' check (status in ('active','refunded')),
+  source text not null check (source in ('lead','import')),
+  order_id text,
+  password_set_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.library_buyers enable row level security;
+create policy "read own library buyer" on public.library_buyers for select
+  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+
+-- 5) Links de senha: only the SHA-256 (lowercase hex) of each token. A link is valid until used_at is set; library-account
+--    sets it on every link of the email when the password is created. No policy at all: only the service role reads or writes.
+create table if not exists public.library_password_links (
+  id bigserial primary key,
+  email text not null,
+  token_hash text not null unique,
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+create index if not exists library_password_links_email on public.library_password_links (email);
+alter table public.library_password_links enable row level security;
+
+-- 6) The Supabase Auth account of an email, for library-account: set_password changes the password of an account that
+--    already exists (one made in the Golden Tool app included) instead of creating a second one. Service role only.
+create or replace function public.library_auth_user_id(p_email text) returns uuid
+  language sql stable security definer set search_path = '' as
+$$ select id from auth.users where lower(email) = lower(p_email) limit 1 $$;
+revoke all on function public.library_auth_user_id(text) from public, anon, authenticated;
+grant execute on function public.library_auth_user_id(text) to service_role;

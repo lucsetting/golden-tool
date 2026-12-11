@@ -1,23 +1,25 @@
 # digistore-ipn
 
-Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer an email (through Resend): the E-mail da Library when the buyer is a Lead of The Sacred Test, otherwise the Golden Tool access email. A payment for an add-on writes an `entitlements` row (by buyer email). Contract: [IPN guide](https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf) and [example receiver](https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php).
+Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer an email (through Resend): when the buyer is a Lead of The Sacred Test, the E-mail da Library (after saving the Comprador da Library and a Link de senha), otherwise the Golden Tool access email. A payment for an add-on writes an `entitlements` row (by buyer email). Contract: [IPN guide](https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf) and [example receiver](https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php).
 
 | Digistore24 event | Effect |
 |---|---|
-| `on_payment`, Golden Tool, the buyer is a Lead | E-mail da Library to the buyer, from The Sacred Test: the personal Library link (name and email). No row. |
+| `on_payment`, Golden Tool, the buyer is a Lead | `library_buyers` row upserted by email (the Lead's name, source `lead`, the order), a new `library_password_links` row, and the E-mail da Library to the buyer, from The Sacred Test: its button is the Link de senha. |
 | `on_payment`, Golden Tool, anyone else | access email to the buyer: a link to the app and the address to sign in with. No row. |
 | `on_payment`, add-on | row `active` |
 | `on_refund`, `on_chargeback`, `on_payment_missed`, add-on | row `refunded` (inserted if missing) |
 | the same three for Golden Tool | `200 OK`, nothing changes |
 | `connection_test`, anything else, unknown product | `200 OK`, ignored (logged) |
 
-Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A 409 `concurrent_idempotent_requests` (the first call with that key still sending) is a 500, so Digistore24 calls again. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
+Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup and the Comprador da Library included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A 409 `concurrent_idempotent_requests` (the first call with that key still sending) is a 500, so Digistore24 calls again. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
 
 An order with upsells arrives as one call per item, all with the same `order_id`; only the Golden Tool item sends the email.
 
 ## The Sacred Test
 
-A Lead is someone who left a first name and email at thesacredtest.com/thrive, saved in `sacred_leads` by the `sacred-lead` function. When the buyer's email (trimmed, lowercase) is a Lead's, a Golden Tool payment sends the E-mail da Library: branded only The Sacred Test, sent with the Sacred Test key (`SACRED_TEST_RESEND_API_KEY`) from `The Sacred Test <support@thesacredtest.com>`, replies to support@thesacredtest.com, subject "Your Library is ready", greeting with the Lead's name, a button to `https://thesacredtest.com/app/welcome/#name=…&email=…`. Anyone else gets the Golden Tool email (ADR 0003 of lucsetting/sacred-test-site).
+A Lead is someone who left a first name and email at thesacredtest.com/thrive, saved in `sacred_leads` by the `sacred-lead` function. When the buyer's email (trimmed, lowercase) is a Lead's, a Golden Tool payment makes them a Comprador da Library (`library_buyers`, one row per email: a retry adds none), creates a Link de senha (`library_password_links`: only the SHA-256 of a 32-byte random token) and sends the E-mail da Library: branded only The Sacred Test, sent with the Sacred Test key (`SACRED_TEST_RESEND_API_KEY`) from `The Sacred Test <support@thesacredtest.com>`, replies to support@thesacredtest.com, subject "Your Library is ready", greeting with the Lead's name, a "Create my password" button to `https://thesacredtest.com/app/welcome/#link=<token>` (never the name or the email in the address). The Library opens "Create your password" from it, through the `library-account` function. Each call makes a new link; when Digistore24 calls again for the same order, the idempotency key holds the second email back (Resend answers 409) and the first link stays valid. Anyone else gets the Golden Tool email (ADR 0003 and 0004 of lucsetting/sacred-test-site).
+
+The sender and the emails of The Sacred Test, and the Link de senha, live in `../_shared/sacred-test.ts`; sending through Resend in `../_shared/resend.ts`. Both are shared with `library-account`.
 
 ## Which product is which
 
@@ -60,7 +62,7 @@ Settings -> Integrations -> IPN -> add connection, type "Generic". URL as above,
 node supabase/functions/digistore-ipn/test.mjs
 ```
 
-Needs `deno`. Runs `index.ts` against a stand-in for Resend and the database (it answers the `sacred_leads` lookup: one Lead, one email whose lookup fails) and checks every row of the table above. Run it before each deploy.
+Needs `deno`. Runs `index.ts` against a stand-in for Resend and the database (it answers the `sacred_leads` lookup: one Lead, one email whose lookup fails, one whose Comprador da Library cannot be saved) and checks every row of the table above. The same file then tests `sacred-lead` and `library-account`. Run it before each deploy.
 
 ## Signed test
 
