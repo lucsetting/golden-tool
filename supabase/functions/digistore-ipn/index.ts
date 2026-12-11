@@ -75,7 +75,7 @@ const LIBRARY_URL = 'https://thesacredtest.com/app/welcome/'
 type EmailError = { retry: boolean; msg: string }
 
 /** Sends one email through Resend. Returns undefined when sent, otherwise what went wrong and whether trying again can help. */
-async function sendEmail(sender: Sender, idempotencyKey: string, msg: { to: string; subject: string; text: string; html: string }): Promise<EmailError | undefined> {
+async function sendEmail(sender: Sender, idempotencyKey: string, email: { to: string; subject: string; text: string; html: string }): Promise<EmailError | undefined> {
   const key = Deno.env.get(sender.keyEnv)
   if (!key) return { retry: true, msg: `${sender.keyEnv} not set` }
   try {
@@ -85,13 +85,15 @@ async function sendEmail(sender: Sender, idempotencyKey: string, msg: { to: stri
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
       body: JSON.stringify({
         from: Deno.env.get(sender.fromEnv) ?? sender.from,
-        to: [msg.to], reply_to: sender.replyTo, subject: msg.subject, text: msg.text, html: msg.html,
+        to: [email.to], reply_to: sender.replyTo, subject: email.subject, text: email.text, html: email.html,
       }),
     })
     if (res.ok) return undefined
-    // 422 is Resend refusing the message itself (an address that cannot receive): the same call again fails the same way.
+    // 422 is Resend refusing the message itself (an address that cannot receive). 409 is the order's idempotency key already
+    // used for another message (Digistore24 calling again after the Lead changed their name): the first email went out.
+    // Either way the same call again fails the same way.
     // Anything else (service down, rate limit, a key that stopped working) can succeed later, so Digistore24 must call again.
-    return { retry: res.status !== 422, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
+    return { retry: res.status !== 422 && res.status !== 409, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
   } catch (e) {
     return { retry: true, msg: String(e) }
   }
@@ -207,15 +209,14 @@ Deno.serve(async (req) => {
       console.log(`ipn db error looking up the lead order=${order_id}: ${error.message}`)
       return fail(500, 'DB error')
     }
-    const kind = lead ? 'library' : 'golden_tool'
-    const bad = lead
-      ? await sendLibraryEmail(email, lead.name ?? '', order_id)
-      : await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id)
+    const { emailKind, bad } = lead
+      ? { emailKind: 'library', bad: await sendLibraryEmail(email, lead.name ?? '', order_id) }
+      : { emailKind: 'golden_tool', bad: await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id) }
     if (bad) {
-      console.log(`ipn email failed email=${kind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
+      console.log(`ipn email failed email=${emailKind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
       return bad.retry ? fail(500, 'Email error') : OK() // non-OK so Digistore24 retries
     }
-    console.log(`ipn on_payment -> email=${kind} sent order=${order_id} mode=${f.api_mode ?? '?'}`)
+    console.log(`ipn on_payment -> email=${emailKind} sent order=${order_id} mode=${f.api_mode ?? '?'}`)
     return OK()
   }
 

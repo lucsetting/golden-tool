@@ -19,7 +19,7 @@ Create the table first (section 3 of `supabase/schema.sql`, in the SQL editor), 
 npx supabase functions deploy sacred-lead --no-verify-jwt
 ```
 
-`--no-verify-jwt` is required: `navigator.sendBeacon` sends no Supabase token. A fake Lead can only be a name and a valid email, and receives the Library only if it also pays with that email. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
+No Supabase token check: `navigator.sendBeacon` sends no token. `supabase/config.toml` sets `verify_jwt = false` for this function, so any deploy from the repository root keeps it off; `--no-verify-jwt` does the same. A fake Lead can only be a name and a valid email, and receives the Library only if it also pays with that email. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
 
 URL used by `/thrive`: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/sacred-lead`
 

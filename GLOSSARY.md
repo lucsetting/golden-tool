@@ -85,6 +85,16 @@ The 365 days of full use that come with the main product; after it the app is re
 An upsell that removes the end of included access: the app never turns read-only. Recorded as the purchase kind `lifetime`.
 _Avoid_: Lifetime plan, subscription
 
+### The Sacred Test
+
+**Lead (The Sacred Test)**:
+Someone who left a first name and email at thesacredtest.com/thrive. A Golden Tool payment made with that email gets the Library email instead of the access email.
+_Avoid_: Subscriber, contact, customer
+
+**Library email (E-mail da Library)**:
+The email a Lead gets for a Golden Tool payment: only The Sacred Test in it, with a personal link that opens the Library with the Lead's name and email.
+_Avoid_: Welcome email, access email (that one is Golden Tool's)
+
 ### Golden Freedom (debts)
 
 **Debt**:

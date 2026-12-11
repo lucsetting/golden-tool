@@ -136,11 +136,20 @@ try {
   for (resendStatus of [500, 401]) assert.equal((await ipn(sale)).status, 500)
   resendStatus = 422
   assert.equal((await ipn(sale)).status, 200)
+  // The order's idempotency key was already used with another message (Digistore24 calls again after the Lead changed their
+  // name at /thrive): the first email went out and calling again cannot change that. OK, logged, for both emails.
+  resendStatus = 409
+  for (const [fields, key] of [[sale, 'access-ORDER1'], [{ ...sale, email: 'lead@example.com', order_id: 'ORDER2' }, 'library-ORDER2']]) {
+    r = await ipn(fields)
+    assert.deepEqual([r.status, r.text, r.emails.length, r.emails[0].headers['idempotency-key']], [200, 'OK', 1, key])
+  }
+  resendStatus = 200
 
   // The log says which email went out, and the order, never the address.
   await new Promise((r) => setTimeout(r, 300)) // the function's last lines reach `out` a moment after its answers
   assert.match(out, /email=golden_tool sent order=ORDER1 /)
   assert.match(out, /email=library sent order=ORDER2 /)
+  assert.match(out, /email failed email=library order=ORDER2 retry=false: 409/)
   assert.doesNotMatch(out, /example\.com/i)
 
   console.log('ipn test OK')

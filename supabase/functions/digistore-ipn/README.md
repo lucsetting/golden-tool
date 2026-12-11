@@ -11,13 +11,13 @@ Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer an e
 | the same three for Golden Tool | `200 OK`, nothing changes |
 | `connection_test`, anything else, unknown product | `200 OK`, ignored (logged) |
 
-Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The one exception is Resend answering 422 (an address that cannot receive): `200 OK`, logged. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
+Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
 
 An order with upsells arrives as one call per item, all with the same `order_id`; only the Golden Tool item sends the email.
 
 ## The Sacred Test
 
-The Seed of The Sacred Test (thesacredtest.com) is sold as this same Digistore24 product. A Lead is someone who left a first name and email at thesacredtest.com/thrive, saved in `sacred_leads` by the `sacred-lead` function. When the buyer's email (trimmed, lowercase) is a Lead's, the payment sends the E-mail da Library instead of the Golden Tool email: from `The Sacred Test <support@thesacredtest.com>`, replies to support@thesacredtest.com, subject "Your Library is ready", greeting with the Lead's name, a button to `https://thesacredtest.com/app/welcome/#name=…&email=…`. Nothing of Nevian or Golden Tool in it, no company footer. A buyer who paid with another email gets the Golden Tool email (ADR 0003 of lucsetting/sacred-test-site).
+A Lead is someone who left a first name and email at thesacredtest.com/thrive, saved in `sacred_leads` by the `sacred-lead` function. When the buyer's email (trimmed, lowercase) is a Lead's, a Golden Tool payment sends the E-mail da Library: branded only The Sacred Test, sent with the Sacred Test key (`SACRED_TEST_RESEND_API_KEY`) from `The Sacred Test <support@thesacredtest.com>`, replies to support@thesacredtest.com, subject "Your Library is ready", greeting with the Lead's name, a button to `https://thesacredtest.com/app/welcome/#name=…&email=…`. Anyone else gets the Golden Tool email (ADR 0003 of lucsetting/sacred-test-site).
 
 ## Which product is which
 
@@ -46,7 +46,7 @@ Testing without a passphrase: leave `DIGISTORE_IPN_PASSPHRASE` empty and set `AL
 npx supabase functions deploy digistore-ipn --no-verify-jwt
 ```
 
-`--no-verify-jwt` is required: Digistore24 sends no Supabase token. Security comes from `sha_sign`.
+No Supabase token check: Digistore24 sends no token. `supabase/config.toml` sets `verify_jwt = false` for this function, so any deploy from the repository root keeps it off; `--no-verify-jwt` does the same. Security comes from `sha_sign`.
 
 URL for Digistore24: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/digistore-ipn`
 
