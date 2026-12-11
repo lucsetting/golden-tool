@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 const PASS = 'local-test-passphrase'
 const calls = [] // every request the function makes: { method, path, headers, body }
 let resendStatus = 200
+let resendBody = '{}'
 // The stand-in sacred_leads (Leads saved from /thrive by sacred-lead): email -> name. Looking up DB_DOWN fails like a database error.
 const LEADS = { 'lead@example.com': 'Mary Ann' }
 const DB_DOWN = 'dbdown@example.com'
@@ -24,7 +25,7 @@ const stub = createServer((req, res) => {
       if (email === DB_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
       return res.writeHead(200, json).end(JSON.stringify(email in LEADS ? [{ name: LEADS[email] }] : []))
     }
-    res.writeHead(req.url === '/emails' ? resendStatus : 201, json).end('{}')
+    res.writeHead(req.url === '/emails' ? resendStatus : 201, json).end(req.url === '/emails' ? resendBody : '{}')
   })
 })
 await new Promise((r) => stub.listen(0, '127.0.0.1', r))
@@ -139,11 +140,16 @@ try {
   // The order's idempotency key was already used with another message (Digistore24 calls again after the Lead changed their
   // name at /thrive): the first email went out and calling again cannot change that. OK, logged, for both emails.
   resendStatus = 409
+  resendBody = '{"statusCode":409,"name":"invalid_idempotent_request","message":"Same idempotency key used with a different request payload."}'
   for (const [fields, key] of [[sale, 'access-ORDER1'], [{ ...sale, email: 'lead@example.com', order_id: 'ORDER2' }, 'library-ORDER2']]) {
     r = await ipn(fields)
     assert.deepEqual([r.status, r.text, r.emails.length, r.emails[0].headers['idempotency-key']], [200, 'OK', 1, key])
   }
+  // A 409 because the first call with that key is still sending: it may yet fail, so Digistore24 must call again.
+  resendBody = '{"statusCode":409,"name":"concurrent_idempotent_requests","message":"Same idempotency key used while original request is still in progress."}'
+  assert.equal((await ipn(sale)).status, 500)
   resendStatus = 200
+  resendBody = '{}'
 
   // The log says which email went out, and the order, never the address.
   await new Promise((r) => setTimeout(r, 300)) // the function's last lines reach `out` a moment after its answers

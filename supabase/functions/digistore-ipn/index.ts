@@ -1,5 +1,5 @@
 // Digistore24 IPN -> Golden Tool: the access email for the app itself (the E-mail da Library when the buyer is a Lead of
-// The Sacred Test, which sells its Seed as this same product), entitlements for the add-ons.
+// The Sacred Test), entitlements for the add-ons.
 // Contract (Digistore24 IPN guide + official ipn_receiver.php example):
 //   https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf
 //   https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php
@@ -89,11 +89,14 @@ async function sendEmail(sender: Sender, idempotencyKey: string, email: { to: st
       }),
     })
     if (res.ok) return undefined
-    // 422 is Resend refusing the message itself (an address that cannot receive). 409 is the order's idempotency key already
-    // used for another message (Digistore24 calling again after the Lead changed their name): the first email went out.
-    // Either way the same call again fails the same way.
-    // Anything else (service down, rate limit, a key that stopped working) can succeed later, so Digistore24 must call again.
-    return { retry: res.status !== 422 && res.status !== 409, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
+    const body = await res.text()
+    // 422 is Resend refusing the message itself (an address that cannot receive). A 409 other than
+    // concurrent_idempotent_requests is the order's idempotency key already used for another message (Digistore24 calling
+    // again after the Lead changed their name): the first email went out. Either way the same call again fails the same way.
+    // Anything else (service down, rate limit, a key that stopped working, the first call with this key still sending) can
+    // succeed later, so Digistore24 must call again.
+    const final = res.status === 422 || (res.status === 409 && !body.includes('concurrent_idempotent_requests'))
+    return { retry: !final, msg: `${res.status} ${body.slice(0, 200)}` }
   } catch (e) {
     return { retry: true, msg: String(e) }
   }
@@ -201,8 +204,8 @@ Deno.serve(async (req) => {
 
   if (product === 'app') {
     if (!grant) { console.log(`ipn ${event} for the app itself: nothing to change order=${order_id}`); return OK() }
-    // The Seed of The Sacred Test is sold as this same product. A Lead (the same email given at /thrive) gets the
-    // E-mail da Library; anyone else gets Golden Tool (ADR 0003 of sacred-test-site). Logs name the email sent, never the address.
+    // A Lead (the same email given at /thrive) gets the E-mail da Library; anyone else gets Golden Tool (ADR 0003 of
+    // sacred-test-site). Logs name the email sent, never the address.
     const { data: lead, error } = await db.from('sacred_leads').select('name').eq('email', email).maybeSingle()
     if (error) {
       // Never the Golden Tool email instead: the buyer may be a Lead. Non-OK so Digistore24 retries.

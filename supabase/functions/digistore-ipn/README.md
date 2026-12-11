@@ -11,7 +11,7 @@ Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer an e
 | the same three for Golden Tool | `200 OK`, nothing changes |
 | `connection_test`, anything else, unknown product | `200 OK`, ignored (logged) |
 
-Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
+Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A 409 `concurrent_idempotent_requests` (the first call with that key still sending) is a 500, so Digistore24 calls again. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
 
 An order with upsells arrives as one call per item, all with the same `order_id`; only the Golden Tool item sends the email.
 
