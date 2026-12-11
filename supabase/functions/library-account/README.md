@@ -7,7 +7,7 @@ The account of the Library of The Sacred Test (`thesacredtest.com/app`, ADR 0004
 | Action | Answer |
 |---|---|
 | `link` `{token}` | `200 {email}`: the link can still create the password (the Library fills the email in). `404 {error:"invalid"}` unknown token, `410 {error:"used"}` the password was already created, `403 {error:"refunded"}` the buyer is `refunded`. |
-| `set_password` `{token, password}` | `200 {email}`: the Auth account is created with the email confirmed, or, when an account with that email already exists (the Golden Tool app's included), its password changes. Every link of that email stops working and `password_set_at` is set. The Library then signs in with email and password. `400 {error:"weak"}` shorter than 6 (the project's minimum); link errors as above. |
+| `set_password` `{token, password}` | `200 {email}`: the Auth account is created with the email confirmed, or, when an account with that email already exists (the Golden Tool app's included), its password changes. Every session of that account then ends (`library_end_sessions`: sign-up is open for the Golden Tool app, so someone may have signed up with a buyer's email first), every link of that email stops working and `password_set_at` is set. The Library then signs in with email and password. `400 {error:"weak"}` shorter than 6 (the project's minimum); link errors as above. |
 | `status` `{email}` | `200 {state}`, for the Library's entry: `password` (the password exists: the entry asks for it), `link_sent` (an active buyer without a password: a new link goes by email), `not_found`, `refunded` (the Comprador da Library was refunded: the Library says so, with the support email). `500` when that email could not go (its link is deleted, so asking again can send). |
 | `forgot` `{email}` | "Forgot password?": a new link by email to an active buyer. `200 {ok:true}` whatever happened, so the answer never tells whether an email bought. A refunded Comprador da Library gets no link and no email. |
 | anything else | `400`; not `POST`: `405`; database or Auth failure: `500 {error:"server"}` |
@@ -18,7 +18,7 @@ Every action refuses a refunded Comprador da Library (`digistore-ipn` marks them
 
 ## Deploy
 
-Create the tables and the function first (sections 4 to 7 of `supabase/schema.sql`, in the SQL editor; section 7, `library_accounts`, is the Conta the Library itself reads and writes), then:
+Create the tables and the functions first (sections 4 to 7 of `supabase/schema.sql`, in the SQL editor; section 7, `library_accounts`, is the Conta the Library itself reads and writes; sections 6 and 7 can be run again), then:
 
 ```bash
 npx supabase functions deploy library-account --no-verify-jwt

@@ -2,7 +2,8 @@
 // - POST JSON {action, ...} from the Library, cross-origin: CORS `*`, OPTIONS answered. No Supabase token (verify_jwt off).
 // - link {token} -> 200 {email} (to fill "Create your password") · 404 invalid · 410 used · 403 refunded.
 // - set_password {token, password} -> creates the Supabase Auth account with the email confirmed, or changes the password of
-//   the account that already has this email (the Golden Tool app's included); every Link de senha of that email stops
+//   the account that already has this email (the Golden Tool app's included); every session of that account ends (sign-up
+//   is open for the app, so someone may have signed up with a buyer's email first); every Link de senha of that email stops
 //   working; library_buyers.password_set_at is set. -> 200 {email}; the Library then signs in with email and password.
 //   Shorter than the project's minimum -> 400 weak. Link errors as above.
 // - status {email} -> 200 {state}: password (the password exists), link_sent (an active buyer without a password: a new Link
@@ -68,6 +69,9 @@ async function setPassword(db: SupabaseClient, token: unknown, password: unknown
     ? await db.auth.admin.updateUserById(existing.data, { password, email_confirm: true })
     : await db.auth.admin.createUser({ email, password, email_confirm: true })
   if (auth.error) return auth.error.code === 'weak_password' ? { status: 400, error: 'weak' } : log('auth', auth.error.message)
+  // Only the new password opens the account from now on: every session ends, their refresh tokens with them.
+  const ended = await db.rpc('library_end_sessions', { p_user_id: auth.data.user.id })
+  if (ended.error) return log('end sessions', ended.error.message)
   const now = new Date().toISOString()
   const used = await db.from('library_password_links').update({ used_at: now }).eq('email', email).is('used_at', null)
   if (used.error) return log('links update', used.error.message)

@@ -324,6 +324,8 @@ try {
   let links // the stand-in library_password_links: { email, token_hash, used_at, created_at }
   let buyers // the stand-in library_buyers: { email, name, status, source, password_set_at }
   let users // the stand-in auth.users: { id, email, password, email_confirm }
+  let sessions // the stand-in auth.sessions: { user_id }; their refresh tokens go with them
+  let endFails = false // ending the sessions fails like a database error
   let emails // what reached the stand-in Resend: { headers, body }
   const requests = [] // every request the function makes: { method, path, headers, body }
   const paths = new Set() // every "METHOD /path" the function ever called
@@ -347,6 +349,8 @@ try {
     emails = []
     // Gil already has an account in the Golden Tool app, with another password.
     users = [{ id: GIL_ID, email: 'gt@example.com', password: 'golden-tool-password', email_confirm: false }]
+    // Two sessions on that account: the app's, and one of whoever signed up with Gil's email before he made his password.
+    sessions = [{ user_id: GIL_ID }, { user_id: GIL_ID }, { user_id: 'someone-else' }]
   }
   // PostgREST filters as supabase-js sends them: col=eq.value, col=is.null, col=gte.value (ISO times compare as text).
   const matches = (row, params) => [...params].every(([k, v]) => k === 'select' || k === 'on_conflict' || k === 'limit' ||
@@ -368,6 +372,11 @@ try {
       if (table === links && req.method === 'DELETE') { links = links.filter((r) => !matches(r, u.searchParams)); return send(204) }
       if (u.pathname === '/emails') { emails.push({ headers: req.headers, body }); return send(resendStatus, {}) }
       if (u.pathname === '/rest/v1/rpc/library_auth_user_id') return send(200, users.find((x) => x.email === body.p_email)?.id ?? null)
+      if (u.pathname === '/rest/v1/rpc/library_end_sessions') {
+        if (endFails) return send(500, { message: 'stand-in database down' })
+        sessions = sessions.filter((x) => x.user_id !== body.p_user_id)
+        return send(204)
+      }
       if (req.method === 'POST' && u.pathname === '/auth/v1/admin/users') {
         if (users.some((x) => x.email === body.email)) return send(422, { code: 422, error_code: 'email_exists', msg: 'A user with this email address has already been registered' })
         const user = { id: randomUUID(), ...body }
@@ -443,6 +452,9 @@ try {
     assert.equal(links.find((l) => l.email === 'joe@example.com').used_at, null)
     assert.ok(Math.abs(Date.parse(buyers[0].password_set_at) - Date.now()) < 60_000, 'password_set_at is now')
     assert.equal(buyers[1].password_set_at, null)
+    // Every session of the account ends after the password is set, with the service role.
+    const ends = requests.filter((q) => q.path === '/rest/v1/rpc/library_end_sessions')
+    assert.deepEqual(ends.map((q) => [q.body, q.headers.authorization]), [[{ p_user_id: mary.id }, 'Bearer test-role']])
 
     // A used link: link and set_password say so, and the password does not change.
     for (const token of ['mary-link-1', 'mary-link-2']) {
@@ -458,10 +470,19 @@ try {
     r = await call({ action: 'set_password', token: 'refunded-link', password: 'amen-123' })
     assert.deepEqual([r.status, r.json, users.some((x) => x.email === 'refunded@example.com')], [403, { error: 'refunded' }, false])
 
+    // Ending the sessions fails: nothing is marked, so the same link can try again, and then works.
+    endFails = true
+    r = await call({ action: 'set_password', token: 'gt-link', password: 'library-pass' })
+    assert.deepEqual([r.status, r.json], [500, { error: 'server' }])
+    assert.deepEqual([links.find((l) => l.email === 'gt@example.com').used_at, buyers[2].password_set_at, sessions.length], [null, null, 3])
+    endFails = false
+
     // Someone who already has an account with the same email (the Golden Tool app): the password changes to the new one,
-    // no second account.
+    // no second account. Every session of that account ends (whoever signed up with the email before the buyer, included);
+    // other accounts keep theirs.
     r = await call({ action: 'set_password', token: 'gt-link', password: 'library-pass' })
     assert.deepEqual([r.status, r.json], [200, { email: 'gt@example.com' }])
+    assert.deepEqual(sessions, [{ user_id: 'someone-else' }])
     assert.deepEqual(users.filter((x) => x.email === 'gt@example.com').map((x) => [x.id, x.password, x.email_confirm]), [[GIL_ID, 'library-pass', true]])
     assert.ok(!requests.some((q) => q.method === 'POST' && q.path === '/auth/v1/admin/users'), 'no account created')
 
