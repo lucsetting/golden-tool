@@ -285,40 +285,52 @@ try {
 // that keeps what the function writes, on its own port.
 {
   const sha = (s) => createHash('sha256').update(s).digest('hex')
-  let links // the stand-in library_password_links: { email, token_hash, used_at }
+  let links // the stand-in library_password_links: { email, token_hash, used_at, created_at }
   let buyers // the stand-in library_buyers: { email, name, status, source, password_set_at }
   let users // the stand-in auth.users: { id, email, password, email_confirm }
+  let emails // what reached the stand-in Resend: { headers, body }
   const requests = [] // every request the function makes: { method, path, headers, body }
+  const paths = new Set() // every "METHOD /path" the function ever called
   const GIL_ID = '6f1c2a4e-1b7d-4c39-9a52-0d8e7f3b2c11'
   function reset() {
+    const old = '2026-12-01T12:00:00.000Z' // made at the purchase, days ago
     links = [
-      { email: 'mary@example.com', token_hash: sha('mary-link-1'), used_at: null },
-      { email: 'mary@example.com', token_hash: sha('mary-link-2'), used_at: null },
-      { email: 'joe@example.com', token_hash: sha('joe-link'), used_at: null },
-      { email: 'gt@example.com', token_hash: sha('gt-link'), used_at: null },
-      { email: 'refunded@example.com', token_hash: sha('refunded-link'), used_at: null },
+      { email: 'mary@example.com', token_hash: sha('mary-link-1'), used_at: null, created_at: old },
+      { email: 'mary@example.com', token_hash: sha('mary-link-2'), used_at: null, created_at: old },
+      { email: 'joe@example.com', token_hash: sha('joe-link'), used_at: null, created_at: old },
+      { email: 'gt@example.com', token_hash: sha('gt-link'), used_at: null, created_at: old },
+      { email: 'refunded@example.com', token_hash: sha('refunded-link'), used_at: null, created_at: old },
     ]
     buyers = [
       { email: 'mary@example.com', name: 'Mary', status: 'active', source: 'lead', password_set_at: null },
       { email: 'joe@example.com', name: 'Joe', status: 'active', source: 'import', password_set_at: null },
       { email: 'gt@example.com', name: 'Gil', status: 'active', source: 'lead', password_set_at: null },
       { email: 'refunded@example.com', name: 'Ron', status: 'refunded', source: 'lead', password_set_at: null },
+      { email: 'pat@example.com', name: 'Pat', status: 'active', source: 'lead', password_set_at: '2026-12-10T12:00:00.000Z' },
     ]
+    emails = []
     // Gil already has an account in the Golden Tool app, with another password.
     users = [{ id: GIL_ID, email: 'gt@example.com', password: 'golden-tool-password', email_confirm: false }]
   }
-  // PostgREST filters as supabase-js sends them: col=eq.value, col=is.null.
-  const matches = (row, params) => [...params].every(([k, v]) => k === 'select' || k === 'on_conflict' || (v === 'is.null' ? row[k] === null : v.startsWith('eq.') ? String(row[k]) === v.slice(3) : true))
+  // PostgREST filters as supabase-js sends them: col=eq.value, col=is.null, col=gte.value (ISO times compare as text).
+  const matches = (row, params) => [...params].every(([k, v]) => k === 'select' || k === 'on_conflict' || k === 'limit' ||
+    (v === 'is.null' ? row[k] === null : v.startsWith('eq.') ? String(row[k]) === v.slice(3) : v.startsWith('gte.') ? String(row[k]) >= v.slice(4) : true))
+  const tokenOf = (m) => (m.body.text.match(/https:\/\/thesacredtest\.com\/app\/welcome\/#link=([A-Za-z0-9_-]+)\s/) ?? [])[1]
+  let resendStatus = 200
   const server = createServer((req, res) => {
     let raw = ''
     req.on('data', (c) => (raw += c)).on('end', () => {
       const body = JSON.parse(raw || 'null')
       requests.push({ method: req.method, path: req.url, headers: req.headers, body })
       const u = new URL(req.url, 'http://x')
+      paths.add(`${req.method} ${u.pathname}`)
       const send = (status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(value === undefined ? '' : JSON.stringify(value))
       const table = { '/rest/v1/library_password_links': links, '/rest/v1/library_buyers': buyers }[u.pathname]
       if (table && req.method === 'GET') return send(200, table.filter((row) => matches(row, u.searchParams)))
       if (table && req.method === 'PATCH') { for (const row of table.filter((r) => matches(r, u.searchParams))) Object.assign(row, body); return send(204) }
+      if (table === links && req.method === 'POST') { links.push({ used_at: null, created_at: new Date().toISOString(), ...body }); return send(201) }
+      if (table === links && req.method === 'DELETE') { links = links.filter((r) => !matches(r, u.searchParams)); return send(204) }
+      if (u.pathname === '/emails') { emails.push({ headers: req.headers, body }); return send(resendStatus, {}) }
       if (u.pathname === '/rest/v1/rpc/library_auth_user_id') return send(200, users.find((x) => x.email === body.p_email)?.id ?? null)
       if (req.method === 'POST' && u.pathname === '/auth/v1/admin/users') {
         if (users.some((x) => x.email === body.email)) return send(422, { code: 422, error_code: 'email_exists', msg: 'A user with this email address has already been registered' })
@@ -339,7 +351,10 @@ try {
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   const file = join(dirname(fileURLToPath(import.meta.url)), '..', 'library-account', 'index.ts')
   const fn = spawn('deno', ['eval', '--ext=ts', `const s = Deno.serve; (Deno as any).serve = (h: any) => s({ port: 8002 }, h); await import(${JSON.stringify(`file://${file}`)})`], {
-    env: { ...process.env, DENO_NO_PACKAGE_JSON: '1', SUPABASE_URL: `http://127.0.0.1:${server.address().port}`, SUPABASE_SERVICE_ROLE_KEY: 'test-role' },
+    env: {
+      ...process.env, DENO_NO_PACKAGE_JSON: '1', SUPABASE_URL: `http://127.0.0.1:${server.address().port}`, SUPABASE_SERVICE_ROLE_KEY: 'test-role',
+      SACRED_TEST_RESEND_API_KEY: 'sacred-key', RESEND_API_URL: `http://127.0.0.1:${server.address().port}/emails`,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   let fnOut = ''
@@ -414,6 +429,95 @@ try {
     assert.deepEqual(users.filter((x) => x.email === 'gt@example.com').map((x) => [x.id, x.password, x.email_confirm]), [[GIL_ID, 'library-pass', true]])
     assert.ok(!requests.some((q) => q.method === 'POST' && q.path === '/auth/v1/admin/users'), 'no account created')
 
+    // status: what the Library's entry shows after the email. The buyer row decides; the address is trimmed and lowercased.
+    reset()
+    r = await call({ action: 'status', email: 'pat@example.com' })
+    assert.deepEqual([r.status, r.json, r.cors], [200, { state: 'password' }, '*'])
+    r = await call({ action: 'status', email: '  PAT@Example.com ' })
+    assert.deepEqual([r.status, r.json], [200, { state: 'password' }])
+    r = await call({ action: 'status', email: 'nobody@example.com' })
+    assert.deepEqual([r.status, r.json], [200, { state: 'not_found' }])
+    assert.equal(emails.length, 0, 'no email for either')
+
+    // A Comprador da Library without a password: a new Link de senha goes by email, from The Sacred Test with its own key.
+    r = await call({ action: 'status', email: 'Mary@Example.com' })
+    assert.deepEqual([r.status, r.json], [200, { state: 'link_sent' }])
+    assert.equal(emails.length, 1)
+    let sent = emails[0]
+    assert.deepEqual(sent.body.to, ['mary@example.com'])
+    assert.equal(sent.headers.authorization, 'Bearer sacred-key')
+    assert.equal(sent.body.from, 'The Sacred Test <support@thesacredtest.com>')
+    assert.equal(sent.body.reply_to, 'support@thesacredtest.com')
+    assert.equal(sent.body.subject, 'Create your password')
+    for (const part of [sent.body.text, sent.body.html]) assert.match(part, /Hi Mary,/)
+    for (const part of [sent.body.subject, sent.body.text, sent.body.html, sent.body.from, sent.body.reply_to]) assert.doesNotMatch(part, /nevian|golden tool|LLC|Cheyenne/i)
+    // The button opens "Create your password" with a new token that works; the database keeps only its hash.
+    let token = tokenOf(sent)
+    assert.equal(sent.body.html.split(`href="https://thesacredtest.com/app/welcome/#link=${token}"`).length - 1, 2, 'a button and a plain link')
+    assert.deepEqual(links.filter((l) => l.token_hash === sha(token)).map((l) => [l.email, l.used_at]), [['mary@example.com', null]])
+    r = await call({ action: 'link', token })
+    assert.deepEqual([r.status, r.json], [200, { email: 'mary@example.com' }])
+
+    // Asking again within 5 minutes: the same answer, no second email, no second link. Other emails are not held back.
+    const before = links.length
+    for (const again of ['mary@example.com', ' MARY@example.com']) {
+      r = await call({ action: 'status', email: again })
+      assert.deepEqual([r.status, r.json], [200, { state: 'link_sent' }])
+    }
+    assert.deepEqual([emails.length, links.length], [1, before])
+    r = await call({ action: 'status', email: 'joe@example.com' })
+    assert.deepEqual([r.status, r.json, emails.length], [200, { state: 'link_sent' }, 2])
+    // 5 minutes later, another email with another link; the first one still works.
+    for (const l of links) l.created_at = new Date(Date.now() - 5 * 60_000 - 1000).toISOString()
+    r = await call({ action: 'status', email: 'mary@example.com' })
+    assert.deepEqual([r.status, r.json, emails.length], [200, { state: 'link_sent' }, 3])
+    assert.notEqual(tokenOf(emails[2]), token)
+    assert.equal((await call({ action: 'link', token })).status, 200)
+
+    // The email does not go: the entry hears so (it never says "sent" for nothing), and asking again right away can send.
+    const gil = links.length
+    resendStatus = 500
+    r = await call({ action: 'status', email: 'gt@example.com' })
+    assert.deepEqual([r.status, r.json, links.length], [500, { error: 'server' }, gil])
+    resendStatus = 200
+    r = await call({ action: 'status', email: 'gt@example.com' })
+    assert.deepEqual([r.status, r.json, links.length], [200, { state: 'link_sent' }, gil + 1])
+    assert.deepEqual(emails.at(-1).body.to, ['gt@example.com'])
+
+    // A refunded Comprador da Library gets no link and no password box (#28 names the answer).
+    const sentSoFar = emails.length
+    r = await call({ action: 'status', email: 'refunded@example.com' })
+    assert.equal(r.status, 200)
+    assert.ok(!['link_sent', 'password'].includes(r.json.state), r.json.state)
+    assert.equal(emails.length, sentSoFar)
+
+    // forgot ("Forgot password?"): a new Link de senha to an active Comprador da Library, from The Sacred Test.
+    r = await call({ action: 'forgot', email: ' Pat@Example.com' })
+    assert.deepEqual([r.status, r.json, r.cors], [200, { ok: true }, '*'])
+    sent = emails.at(-1)
+    assert.equal(emails.length, sentSoFar + 1)
+    assert.deepEqual(sent.body.to, ['pat@example.com'])
+    assert.equal(sent.headers.authorization, 'Bearer sacred-key')
+    assert.deepEqual([sent.body.from, sent.body.reply_to], ['The Sacred Test <support@thesacredtest.com>', 'support@thesacredtest.com'])
+    assert.equal(sent.body.subject, 'Choose a new password')
+    for (const part of [sent.body.text, sent.body.html]) assert.match(part, /Hi Pat,/)
+    assert.match(sent.body.html, />Choose a new password</)
+    for (const part of [sent.body.subject, sent.body.text, sent.body.html, sent.body.from, sent.body.reply_to]) assert.doesNotMatch(part, /nevian|golden tool|LLC|Cheyenne/i)
+    r = await call({ action: 'link', token: tokenOf(sent) })
+    assert.deepEqual([r.status, r.json], [200, { email: 'pat@example.com' }])
+    // The same answer for everyone else, and nothing sent: no purchase, refunded, or a second ask within 5 minutes.
+    for (const email of ['nobody@example.com', 'refunded@example.com', 'pat@example.com']) {
+      r = await call({ action: 'forgot', email })
+      assert.deepEqual([r.status, r.json], [200, { ok: true }], email)
+    }
+    assert.equal(emails.length, sentSoFar + 1)
+    // Even when the email does not go.
+    resendStatus = 500
+    r = await call({ action: 'forgot', email: 'joe@example.com' })
+    assert.deepEqual([r.status, r.json], [200, { ok: true }])
+    resendStatus = 200
+    for (const action of ['status', 'forgot']) assert.deepEqual((await call({ action })).status, 400, action)
+
     // Anything else: refused.
     r = await call({ action: 'nothing' })
     assert.deepEqual([r.status, r.json], [400, { error: 'unknown_action' }])
@@ -421,9 +525,14 @@ try {
     r = await call(null, 'GET')
     assert.equal(r.status, 405)
 
+    // No Supabase Auth email ever (it says "Golden Tool"): accounts change only through the admin API, emails only through Resend.
+    for (const p of paths) assert.match(p, /^(GET|POST|PATCH|DELETE) \/rest\/v1\/|^POST \/emails$|^(POST|PUT) \/auth\/v1\/admin\/users/, p)
+    assert.ok(![...paths].some((p) => /recover|otp|magiclink|invite|generate_link/.test(p)))
+
     // The log never has an address, a token or a password.
     await new Promise((r) => setTimeout(r, 300))
     assert.doesNotMatch(fnOut, /example\.com|mary-link|amen-123|library-pass/)
+    for (const m of emails) assert.ok(!fnOut.includes(tokenOf(m)), 'never a Link de senha in the log')
 
     console.log('library-account test OK')
   } catch (e) {

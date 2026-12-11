@@ -13,15 +13,17 @@ export async function hashToken(token: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-/** Creates a Link de senha for this email (lowercase) and returns its address, or the database error. It stays valid until
- *  the password is created; several can be valid at once. The token is 32 random bytes in base64url: only its hash is saved. */
-export async function createPasswordLink(db: SupabaseClient, email: string): Promise<{ url: string } | { error: string }> {
+/** Creates a Link de senha for this email (lowercase) and returns its address and the saved hash, or the database error. It
+ *  stays valid until the password is created; several can be valid at once. The token is 32 random bytes in base64url: only
+ *  its hash is saved. */
+export async function createPasswordLink(db: SupabaseClient, email: string): Promise<{ url: string; tokenHash: string } | { error: string }> {
   const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  const { error } = await db.from('library_password_links').insert({ email, token_hash: await hashToken(token) })
+  const tokenHash = await hashToken(token)
+  const { error } = await db.from('library_password_links').insert({ email, token_hash: tokenHash })
   if (error) return { error: error.message }
   // base64url has no character to escape in an HTML attribute or text.
-  return { url: `${WELCOME_URL}#link=${token}` }
+  return { url: `${WELCOME_URL}#link=${token}`, tokenHash }
 }
 
 /** The look of every Sacred Test email: a greeting, a few lines, one gold button and the same link written out. */
@@ -51,6 +53,30 @@ export function libraryEmail(to: string, name: string, orderId: string, url: str
       lines: ['Thank you for your order. Your Library is ready, with your name on it.', 'Tap the button below and choose a password. Your email is already filled in.'],
       after: ['Nothing to download. It opens right in your browser.', 'Next time, type thesacredtest.com/app in your browser and sign in with your email and password.'],
       footer: `Order ${orderId}`,
+    }),
+  }
+}
+
+/** A new Link de senha asked for at the Library's entry, by a Comprador da Library who has not created the password yet. */
+export function passwordLinkEmail(to: string, name: string, url: string): Email {
+  return {
+    to,
+    ...layout({
+      subject: 'Create your password', title: 'Create your password', name, url, button: 'Create my password',
+      lines: ['Here is your link to open your Library.', 'Tap the button below and choose a password. Your email is already filled in.'],
+      after: ['Next time, type thesacredtest.com/app in your browser and sign in with your email and password.', 'Did not ask for this? You can ignore this email.'],
+    }),
+  }
+}
+
+/** "Forgot password?" at the Library's entry: a new Link de senha to choose another password. */
+export function forgotPasswordEmail(to: string, name: string, url: string): Email {
+  return {
+    to,
+    ...layout({
+      subject: 'Choose a new password', title: 'Choose a new password', name, url, button: 'Choose a new password',
+      lines: ['You tapped "Forgot password?" in your Library.', 'Tap the button below and choose a new password. Your email is already filled in.'],
+      after: ['Did not ask for this? You can ignore this email. Your password stays the same.'],
     }),
   }
 }
