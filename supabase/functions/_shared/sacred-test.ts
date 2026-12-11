@@ -3,6 +3,12 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 import { type Email, esc, type Sender } from './resend.ts'
 
+// The same check as EMAIL_RE in /thrive/index.html, for an email trimmed and in lowercase.
+export const EMAIL_RE = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,253}\.[a-z]{2,24}$/i
+
+/** A name as the Library keeps it: the characters /thrive strips are stripped, at most 60. */
+export const cleanName = (name: string): string => name.replace(/[<>&"`]/g, '').trim().slice(0, 60)
+
 export const SACRED_TEST: Sender = { keyEnv: 'SACRED_TEST_RESEND_API_KEY', fromEnv: 'SACRED_TEST_EMAIL_FROM', from: 'The Sacred Test <support@thesacredtest.com>', replyTo: 'support@thesacredtest.com' }
 
 const WELCOME_URL = 'https://thesacredtest.com/app/welcome/'
@@ -53,6 +59,18 @@ export function libraryEmail(to: string, name: string, orderId: string, url: str
       lines: ['Thank you for your order. Your Library is ready, with your name on it.', 'Tap the button below and choose a password. Your email is already filled in.'],
       after: ['Nothing to download. It opens right in your browser.', 'Next time, type thesacredtest.com/app in your browser and sign in with your email and password.'],
       footer: `Order ${orderId}`,
+    }),
+  }
+}
+
+/** For a buyer who had the Library before it had a password (supabase/scripts/library-import.ts): the button is the Link de senha. */
+export function importEmail(to: string, name: string, url: string): Email {
+  return {
+    to,
+    ...layout({
+      subject: 'Your Library now has a password', title: 'Your Library now has a password', name, url, button: 'Create my password',
+      lines: ['The Library you got with your order now opens with your email and a password, so only you can open it, on any phone.', 'Tap the button below and choose your password. Your email is already filled in.'],
+      after: ['Nothing to download. It opens right in your browser.', 'Next time, type thesacredtest.com/app in your browser and sign in with your email and password.'],
     }),
   }
 }

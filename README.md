@@ -76,6 +76,31 @@ Owner checklist before launch:
 - Real checkout links replacing the placeholders in `src/lib/modules.ts`.
 - Send one signed test IPN (`sign-test.mjs`) and one real low-price test order.
 
+### Library import (The Sacred Test)
+
+`supabase/scripts/library-import.ts` makes buyers who had the Library before it had a password Compradores da Library, and sends each one, once, an email from The Sacred Test with a Link de senha ("Your Library now has a password"). It reads a local file that never enters Git: a CSV with the header `email,name,source`, or a JSON array of `{email, name, source}`. `name` is the full name: only the first name is kept, cleaned like a Lead's name (at most 60 characters; one in capitals or lowercase is written "Maria"). `source` is `import` or `lead` (empty means `import`). Emails are trimmed and lowercased; invalid ones and repeats are counted and skipped. The tool prints only counts, never an address or a name.
+
+Before the first `--check` or `--send` on a project made before it, add the column it uses (SQL editor; also in `supabase/schema.sql`):
+
+```sql
+alter table public.library_buyers add column if not exists import_email_at timestamptz;
+```
+
+```bash
+export SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co SUPABASE_SERVICE_ROLE_KEY=... SACRED_TEST_RESEND_API_KEY=...
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv             # dry run: counts only
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv --write     # inserts the missing ones
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv --send --yes
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv --check     # where they stand
+```
+
+- Dry run (the default) writes and sends nothing. Without the Supabase variables it still counts the file.
+- `--write` inserts the buyers not in `library_buyers` yet (`active`, the file's source and first name). An existing row is never changed.
+- `--send --yes` emails every buyer of the file who is in `library_buyers`, `active`, without a password (`password_set_at` null) and not emailed by this tool yet (`import_email_at` null), then sets `import_email_at`. One send every 600 ms (Resend's rate limit). The Resend idempotency key is the same for a person on every run (`import-` and the start of the SHA-256 of the email), so a second run within 24 hours never sends twice, even if a mark was lost; Resend's 409 then counts as "already sent earlier". A failed send deletes its unsent link and exits 1: run it again.
+- `--check` counts the file's buyers in `library_buyers`, `active`, with a password and with the email sent.
+
+Send only once the Library's password entry is live. Test: `node supabase/scripts/library-import.test.mjs` (needs `deno`), against a stand-in for the database and Resend.
+
 ## Design
 
 Logo: option 4 of the fal.ai batch of 2026-11-09 (nano-banana-2, background removed with birefnet). Master at `logo-mark-1024.png`; sized copies in `public/` (favicon 32/96, PWA 192/512, maskable 512, apple-touch-icon 180). Component: `GoldMark` in `src/components/Layout.tsx` and `src/pages/Onboarding.tsx`.

@@ -38,6 +38,7 @@ alter table public.sacred_leads enable row level security;
 
 -- 4) Compradores da Library of The Sacred Test (ADR 0004 of sacred-test-site): the Lead who paid (written by digistore-ipn)
 --    or an imported buyer. Email trimmed and in lowercase. password_set_at stays null until the Library password is created.
+--    import_email_at: when supabase/scripts/library-import.ts emailed an imported buyer their Link de senha (sent once).
 --    Only the service role writes; a signed-in buyer reads their own row (the Library shows the name from it). A refunded
 --    buyer (digistore-ipn, on a refund, chargeback or missed payment) still reads it: the Library shows them why it is closed.
 create table if not exists public.library_buyers (
@@ -50,6 +51,7 @@ create table if not exists public.library_buyers (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+alter table public.library_buyers add column if not exists import_email_at timestamptz; -- also adds it to an existing table
 alter table public.library_buyers enable row level security;
 create policy "read own library buyer" on public.library_buyers for select
   using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));

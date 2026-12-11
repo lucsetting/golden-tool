@@ -4,9 +4,8 @@
 // - Email: trimmed, lowercase, the page's own check. Name: the characters the page strips are stripped, at most 60.
 // - 204 saved (the same email again replaces the name), 400 invalid, 405 not POST, 500 database error.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
+import { cleanName, EMAIL_RE } from '../_shared/sacred-test.ts'
 
-// The same check as EMAIL_RE in /thrive/index.html.
-const EMAIL_RE = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,253}\.[a-z]{2,24}$/i
 // The fallback fetch of the page is cross-origin; the beacon does not read the answer.
 const CORS = { 'access-control-allow-origin': '*' }
 const reply = (status: number) => new Response(null, { status, headers: CORS })
@@ -20,7 +19,7 @@ Deno.serve(async (req) => {
   const f = j as Record<string, unknown>
   const email = typeof f.email === 'string' ? f.email.trim().toLowerCase() : ''
   if (!EMAIL_RE.test(email)) return reply(400)
-  const name = (typeof f.name === 'string' ? f.name : '').replace(/[<>&"`]/g, '').trim().slice(0, 60)
+  const name = cleanName(typeof f.name === 'string' ? f.name : '')
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
   const { error } = await db.from('sacred_leads').upsert({ email, name, updated_at: new Date().toISOString() }, { onConflict: 'email' })
