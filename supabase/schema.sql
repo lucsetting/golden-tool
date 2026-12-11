@@ -25,3 +25,13 @@ alter table public.entitlements enable row level security;
 create policy "read own entitlements" on public.entitlements for select
   using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
 -- No insert/update policy for users: only the service role (webhook) writes.
+
+-- 3) Leads of The Sacred Test (thesacredtest.com/thrive), written by the sacred-lead function and read by digistore-ipn.
+--    Email trimmed and in lowercase; the newest first name wins. No policy at all: only the service role reads or writes.
+create table if not exists public.sacred_leads (
+  email text primary key,
+  name text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.sacred_leads enable row level security;
