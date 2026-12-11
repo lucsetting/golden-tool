@@ -57,7 +57,12 @@ try {
   const m = r.emails[0]
   assert.deepEqual(m.body.to, ['buyer@example.com'])
   assert.equal(m.headers['idempotency-key'], 'access-ORDER1')
+  // Golden Tool sends with its own Resend key from its own domain; replies still go to office@nevian.io.
   assert.equal(m.headers.authorization, 'Bearer test-key')
+  assert.equal(m.body.from, 'Golden Tool <office@thegoldentool.us>')
+  assert.equal(m.body.reply_to, 'office@nevian.io')
+  assert.equal(m.body.subject, 'Your Golden Tool access')
+  for (const part of [m.body.text, m.body.html]) assert.match(part, /Golden Tool is a product of Nevian Enterprise LLC/)
   assert.match(m.body.html, /href="https:\/\/app\.thegoldentool\.us\/"/)
   assert.match(m.body.text, /https:\/\/app\.thegoldentool\.us\//)
   assert.match(m.body.html, /buyer@example\.com/)

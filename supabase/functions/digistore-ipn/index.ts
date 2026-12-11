@@ -66,10 +66,36 @@ function productMap(): Record<string, Kind> {
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
-/** Sends the access email. Returns undefined when sent, otherwise what went wrong and whether trying again can help. */
-async function sendAccessEmail(to: string, firstName: string, orderId: string): Promise<{ retry: boolean; msg: string } | undefined> {
-  const key = Deno.env.get('RESEND_API_KEY')
-  if (!key) return { retry: true, msg: 'RESEND_API_KEY not set' }
+// Each product sends from its own domain with its own Resend key (a key that can send only from that domain).
+type Sender = { keyEnv: string; fromEnv: string; from: string; replyTo: string }
+const GOLDEN_TOOL: Sender = { keyEnv: 'RESEND_API_KEY', fromEnv: 'ACCESS_EMAIL_FROM', from: 'Golden Tool <office@thegoldentool.us>', replyTo: 'office@nevian.io' }
+type EmailError = { retry: boolean; msg: string }
+
+/** Sends one email through Resend. Returns undefined when sent, otherwise what went wrong and whether trying again can help. */
+async function sendEmail(sender: Sender, idempotencyKey: string, msg: { to: string; subject: string; text: string; html: string }): Promise<EmailError | undefined> {
+  const key = Deno.env.get(sender.keyEnv)
+  if (!key) return { retry: true, msg: `${sender.keyEnv} not set` }
+  try {
+    const res = await fetch(Deno.env.get('RESEND_API_URL') ?? 'https://api.resend.com/emails', {
+      method: 'POST',
+      // The key makes a repeated call for the same order (a Digistore24 retry) send nothing twice.
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
+      body: JSON.stringify({
+        from: Deno.env.get(sender.fromEnv) ?? sender.from,
+        to: [msg.to], reply_to: sender.replyTo, subject: msg.subject, text: msg.text, html: msg.html,
+      }),
+    })
+    if (res.ok) return undefined
+    // 422 is Resend refusing the message itself (an address that cannot receive): the same call again fails the same way.
+    // Anything else (service down, rate limit, a key that stopped working) can succeed later, so Digistore24 must call again.
+    return { retry: res.status !== 422, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
+  } catch (e) {
+    return { retry: true, msg: String(e) }
+  }
+}
+
+/** The Golden Tool access email. */
+function sendAccessEmail(to: string, firstName: string, orderId: string): Promise<EmailError | undefined> {
   const hi = firstName ? `Hi ${firstName},` : 'Hi,'
   const text = `${hi}
 
@@ -96,23 +122,7 @@ Golden Tool is a product of Nevian Enterprise LLC, 525 Randall Ave, Ste 100-865,
 <tr><td style="padding:24px 32px 0;font-size:14px;line-height:1.5;color:#6e6e73">Button not working? Copy this link: <a href="${APP_URL}" style="color:#6e6e73">${APP_URL}</a><br>Need help? Reply to this email or write to <a href="mailto:office@nevian.io" style="color:#6e6e73">office@nevian.io</a>.</td></tr>
 <tr><td style="padding:24px 32px 32px;font-size:12px;line-height:1.5;color:#6e6e73">Order ${esc(orderId)}<br>Golden Tool is a product of Nevian Enterprise LLC, 525 Randall Ave, Ste 100-865, Cheyenne, WY 82001, United States.</td></tr>
 </table></td></tr></table></body></html>`
-  try {
-    const res = await fetch(Deno.env.get('RESEND_API_URL') ?? 'https://api.resend.com/emails', {
-      method: 'POST',
-      // The key makes a repeated call for the same order (a Digistore24 retry) send nothing twice.
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': `access-${orderId}` },
-      body: JSON.stringify({
-        from: Deno.env.get('ACCESS_EMAIL_FROM') ?? 'Golden Tool <office@nevian.io>',
-        to: [to], reply_to: 'office@nevian.io', subject: 'Your Golden Tool access', text, html,
-      }),
-    })
-    if (res.ok) return undefined
-    // 422 is Resend refusing the message itself (an address that cannot receive): the same call again fails the same way.
-    // Anything else (service down, rate limit, a key that stopped working) can succeed later, so Digistore24 must call again.
-    return { retry: res.status !== 422, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
-  } catch (e) {
-    return { retry: true, msg: String(e) }
-  }
+  return sendEmail(GOLDEN_TOOL, `access-${orderId}`, { to, subject: 'Your Golden Tool access', text, html })
 }
 
 Deno.serve(async (req) => {
