@@ -78,7 +78,7 @@ Owner checklist before launch:
 
 ### Library import (The Sacred Test)
 
-`supabase/scripts/library-import.ts` makes buyers who had the Library before it had a password Compradores da Library, and sends each one, once, an email from The Sacred Test with a Link de senha ("Your Library now has a password"). It reads a local file that never enters Git: a CSV with the header `email,name,source`, or a JSON array of `{email, name, source}`. `name` is the full name: only the first name is kept, cleaned like a Lead's name (at most 40 characters; one in capitals or lowercase is written "Maria"). `source` is `import` or `lead` (empty means `import`). Emails are trimmed and lowercased; invalid ones and repeats are counted and skipped. The tool prints only counts, never an address or a name.
+`supabase/scripts/library-import.ts` makes buyers who had the Library before it had a password Compradores da Library, and sends each one, once, an email from The Sacred Test with a Link de senha ("Your Library now has a password"). It reads a local file that never enters Git (keep it outside the repository, such as `~/buyers.csv`; `*.csv` and `supabase/scripts/*.json` are ignored anyway): a CSV with the header `email,name,source`, or a JSON array of `{email, name, source}`. `name` is the full name: only the first name is kept, cleaned like a Lead's name (at most 40 characters; one in capitals or lowercase is written "Maria"). `source` is `import` or `lead` (empty means `import`). Emails are trimmed and lowercased; invalid ones and repeats are counted and skipped. The tool prints only counts, never an address or a name.
 
 Before the first `--check` or `--send` on a project made before it, add the column it uses (SQL editor; also in `supabase/schema.sql`):
 
@@ -88,10 +88,10 @@ alter table public.library_buyers add column if not exists import_email_at times
 
 ```bash
 export SUPABASE_URL=https://YOUR-PROJECT-REF.supabase.co SUPABASE_SERVICE_ROLE_KEY=... SACRED_TEST_RESEND_API_KEY=...
-deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv             # dry run: counts only
-deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv --write     # inserts the missing ones
-deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv --send --yes
-deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts buyers.csv --check     # where they stand
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts ~/buyers.csv             # dry run: counts only
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts ~/buyers.csv --write     # inserts the missing ones
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts ~/buyers.csv --send --yes
+deno run --allow-net --allow-env --allow-read supabase/scripts/library-import.ts ~/buyers.csv --check     # where they stand
 ```
 
 - Dry run (the default) writes and sends nothing. Without the Supabase variables it still counts the file.

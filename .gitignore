@@ -26,3 +26,7 @@ dist-ssr
 
 # Specs and tickets stay local: this repository is public
 .scratch
+
+# Buyer files for supabase/scripts/library-import.ts stay outside Git: keep them outside the repository
+*.csv
+supabase/scripts/*.json
