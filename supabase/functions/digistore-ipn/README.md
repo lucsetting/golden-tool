@@ -1,18 +1,23 @@
 # digistore-ipn
 
-Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer the access email (through Resend); a payment for an add-on writes an `entitlements` row (by buyer email). Contract: [IPN guide](https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf) and [example receiver](https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php).
+Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer an email (through Resend): the E-mail da Library when the buyer is a Lead of The Sacred Test, otherwise the Golden Tool access email. A payment for an add-on writes an `entitlements` row (by buyer email). Contract: [IPN guide](https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf) and [example receiver](https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php).
 
 | Digistore24 event | Effect |
 |---|---|
-| `on_payment`, Golden Tool | access email to the buyer: a link to the app and the address to sign in with. No row. |
+| `on_payment`, Golden Tool, the buyer is a Lead | E-mail da Library to the buyer, from The Sacred Test: the personal Library link (name and email). No row. |
+| `on_payment`, Golden Tool, anyone else | access email to the buyer: a link to the app and the address to sign in with. No row. |
 | `on_payment`, add-on | row `active` |
 | `on_refund`, `on_chargeback`, `on_payment_missed`, add-on | row `refunded` (inserted if missing) |
 | the same three for Golden Tool | `200 OK`, nothing changes |
 | `connection_test`, anything else, unknown product | `200 OK`, ignored (logged) |
 
-Bad signature: 403. Missing email/order_id: 400. DB failure, or the email not accepted by Resend: 500 (Digistore24 retries). The one exception is Resend answering 422 (an address that cannot receive): `200 OK`, logged. A retried call for the same order sends no second email (`Idempotency-Key`).
+Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The one exception is Resend answering 422 (an address that cannot receive): `200 OK`, logged. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
 
 An order with upsells arrives as one call per item, all with the same `order_id`; only the Golden Tool item sends the email.
+
+## The Sacred Test
+
+The Seed of The Sacred Test (thesacredtest.com) is sold as this same Digistore24 product. A Lead is someone who left a first name and email at thesacredtest.com/thrive, saved in `sacred_leads` by the `sacred-lead` function. When the buyer's email (trimmed, lowercase) is a Lead's, the payment sends the E-mail da Library instead of the Golden Tool email: from `The Sacred Test <support@thesacredtest.com>`, replies to support@thesacredtest.com, subject "Your Library is ready", greeting with the Lead's name, a button to `https://thesacredtest.com/app/welcome/#name=…&email=…`. Nothing of Nevian or Golden Tool in it, no company footer. A buyer who paid with another email gets the Golden Tool email (ADR 0003 of lucsetting/sacred-test-site).
 
 ## Which product is which
 
@@ -25,12 +30,13 @@ npx supabase login
 npx supabase link --project-ref YOUR-PROJECT-REF
 npx supabase secrets set \
   DIGISTORE_IPN_PASSPHRASE='the-passphrase-you-set-in-digistore24' \
-  RESEND_API_KEY='the-golden-tool-resend-key'
+  RESEND_API_KEY='the-golden-tool-resend-key' \
+  SACRED_TEST_RESEND_API_KEY='the-sacred-test-resend-key'
 ```
 
-Each product sends from its own domain with its own Resend key. `RESEND_API_KEY` is Golden Tool's: a "Sending access" key limited to thegoldentool.us.
+Each product sends from its own domain with its own Resend key. `RESEND_API_KEY` is Golden Tool's: a "Sending access" key limited to thegoldentool.us. `SACRED_TEST_RESEND_API_KEY` is The Sacred Test's: a "Sending access" key limited to thesacredtest.com.
 
-Optional: `DIGISTORE_PRODUCT_MAP='{"12345":"app","12346":"debts"}'` (see above) and `ACCESS_EMAIL_FROM` (default `Golden Tool <office@thegoldentool.us>`; the domain must be verified in Resend and match the key). Replies go to office@nevian.io. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
+Optional: `DIGISTORE_PRODUCT_MAP='{"12345":"app","12346":"debts"}'` (see above) and `ACCESS_EMAIL_FROM` (default `Golden Tool <office@thegoldentool.us>`; the domain must be verified in Resend and match the key). Replies go to office@nevian.io. `SACRED_TEST_EMAIL_FROM` (default `The Sacred Test <support@thesacredtest.com>`; the domain must be verified in Resend and match its key); replies go to support@thesacredtest.com. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
 
 Testing without a passphrase: leave `DIGISTORE_IPN_PASSPHRASE` empty and set `ALLOW_UNSIGNED_IPN=true`. Remove it before launch.
 
@@ -54,7 +60,7 @@ Settings -> Integrations -> IPN -> add connection, type "Generic". URL as above,
 node supabase/functions/digistore-ipn/test.mjs
 ```
 
-Needs `deno`. Runs `index.ts` against a stand-in for Resend and the database and checks every row of the table above. Run it before each deploy.
+Needs `deno`. Runs `index.ts` against a stand-in for Resend and the database (it answers the `sacred_leads` lookup: one Lead, one email whose lookup fails) and checks every row of the table above. Run it before each deploy.
 
 ## Signed test
 
@@ -64,4 +70,4 @@ node supabase/functions/digistore-ipn/sign-test.mjs 'the-passphrase' \
   event=on_payment email=buyer@example.com product_id=12346 product_name='Golden Freedom' order_id=TEST-1
 ```
 
-It prints a ready curl; paste it in the terminal. Expect `200` and body `OK`. With `product_name='Golden Tool'` the address receives the access email (`delivered@resend.dev` is Resend's test inbox). Then `event=on_refund` with the same fields flips the row to `refunded`. Logs: Supabase dashboard -> Edge Functions -> digistore-ipn -> Logs.
+It prints a ready curl; paste it in the terminal. Expect `200` and body `OK`. With `product_name='Golden Tool'` the address receives the access email (`delivered@resend.dev` is Resend's test inbox), or the E-mail da Library if the address is a Lead in `sacred_leads`. Then `event=on_refund` with the same fields flips the row to `refunded`. Logs: Supabase dashboard -> Edge Functions -> digistore-ipn -> Logs.

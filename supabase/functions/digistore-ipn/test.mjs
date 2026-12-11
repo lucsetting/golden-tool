@@ -8,13 +8,23 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PASS = 'local-test-passphrase'
-const calls = [] // every request the function makes: { path, headers, body }
+const calls = [] // every request the function makes: { method, path, headers, body }
 let resendStatus = 200
+// The stand-in sacred_leads (Leads saved from /thrive by sacred-lead): email -> name. Looking up DB_DOWN fails like a database error.
+const LEADS = { 'lead@example.com': 'Mary Ann' }
+const DB_DOWN = 'dbdown@example.com'
 const stub = createServer((req, res) => {
   let raw = ''
   req.on('data', (c) => (raw += c)).on('end', () => {
-    calls.push({ path: req.url, headers: req.headers, body: JSON.parse(raw || 'null') })
-    res.writeHead(req.url === '/emails' ? resendStatus : 201, { 'content-type': 'application/json' }).end('{}')
+    calls.push({ method: req.method, path: req.url, headers: req.headers, body: JSON.parse(raw || 'null') })
+    const json = { 'content-type': 'application/json' }
+    const u = new URL(req.url, 'http://x')
+    if (req.method === 'GET' && u.pathname === '/rest/v1/sacred_leads') {
+      const email = (u.searchParams.get('email') ?? '').replace(/^eq\./, '')
+      if (email === DB_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
+      return res.writeHead(200, json).end(JSON.stringify(email in LEADS ? [{ name: LEADS[email] }] : []))
+    }
+    res.writeHead(req.url === '/emails' ? resendStatus : 201, json).end('{}')
   })
 })
 await new Promise((r) => stub.listen(0, '127.0.0.1', r))
@@ -22,7 +32,7 @@ const stubUrl = `http://127.0.0.1:${stub.address().port}`
 
 const fn = spawn('deno', ['run', '--allow-net', '--allow-env', join(dirname(fileURLToPath(import.meta.url)), 'index.ts')], {
   env: {
-    ...process.env, DENO_NO_PACKAGE_JSON: '1', DIGISTORE_IPN_PASSPHRASE: PASS, RESEND_API_KEY: 'test-key', RESEND_API_URL: `${stubUrl}/emails`,
+    ...process.env, DENO_NO_PACKAGE_JSON: '1', DIGISTORE_IPN_PASSPHRASE: PASS, RESEND_API_KEY: 'test-key', SACRED_TEST_RESEND_API_KEY: 'sacred-key', RESEND_API_URL: `${stubUrl}/emails`,
     SUPABASE_URL: stubUrl, SUPABASE_SERVICE_ROLE_KEY: 'test-role', DIGISTORE_PRODUCT_MAP: '{"777":"app"}',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -40,7 +50,11 @@ async function ipn(fields, { signed = true } = {}) {
   const sha_sign = signed ? createHash('sha512').update(s).digest('hex').toUpperCase() : 'WRONG'
   calls.length = 0
   const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ ...fields, sha_sign }) })
-  return { status: res.status, text: await res.text(), emails: calls.filter((c) => c.path === '/emails'), db: calls.filter((c) => c.path !== '/emails') }
+  return {
+    status: res.status, text: await res.text(), emails: calls.filter((c) => c.path === '/emails'),
+    db: calls.filter((c) => c.path !== '/emails' && c.method !== 'GET'), // writes
+    lookups: calls.filter((c) => c.method === 'GET' && c.path.startsWith('/rest/v1/sacred_leads')),
+  }
 }
 const sale = { event: 'on_payment', email: 'Buyer@Example.com', order_id: 'ORDER1', product_id: '1', product_name: 'Golden Tool', address_first_name: '<b>Ann', api_mode: 'test' }
 
@@ -51,9 +65,9 @@ try {
   r = await ipn({ event: 'connection_test' })
   assert.deepEqual([r.status, r.text], [200, 'OK'])
 
-  // The app itself: one email to the buyer, nothing written.
+  // The app itself, bought by someone who is not a Lead: the Golden Tool email to the buyer, nothing written.
   r = await ipn(sale)
-  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length], [200, 'OK', 1, 0])
+  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length, r.lookups.length], [200, 'OK', 1, 0, 1])
   const m = r.emails[0]
   assert.deepEqual(m.body.to, ['buyer@example.com'])
   assert.equal(m.headers['idempotency-key'], 'access-ORDER1')
@@ -67,6 +81,34 @@ try {
   assert.match(m.body.text, /https:\/\/app\.thegoldentool\.us\//)
   assert.match(m.body.html, /buyer@example\.com/)
   assert.ok(!m.body.html.includes('<b>Ann') && m.body.html.includes('&#60;b&#62;Ann'), 'the buyer name is escaped in the HTML')
+
+  // A Lead of The Sacred Test pays with the email given at /thrive: the E-mail da Library, from The Sacred Test with its own key.
+  // The Lead is looked up with the service role. The name is the Lead's, not the checkout's. Nothing of Nevian, Golden Tool or the company.
+  r = await ipn({ ...sale, email: 'lead@example.com', order_id: 'ORDER2' })
+  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length, r.lookups.length], [200, 'OK', 1, 0, 1])
+  assert.equal(r.lookups[0].headers.authorization, 'Bearer test-role')
+  const lib = r.emails[0]
+  assert.deepEqual(lib.body.to, ['lead@example.com'])
+  assert.equal(lib.headers.authorization, 'Bearer sacred-key')
+  assert.equal(lib.headers['idempotency-key'], 'library-ORDER2')
+  assert.equal(lib.body.from, 'The Sacred Test <support@thesacredtest.com>')
+  assert.equal(lib.body.reply_to, 'support@thesacredtest.com')
+  assert.equal(lib.body.subject, 'Your Library is ready')
+  const link = 'https://thesacredtest.com/app/welcome/#name=Mary%20Ann&email=lead%40example.com'
+  assert.ok(lib.body.text.includes(link), 'the personal Library link in the text')
+  assert.equal(lib.body.html.split(`href="${link}"`).length - 1, 2, 'a button and a plain link to the personal Library link')
+  for (const part of [lib.body.text, lib.body.html]) assert.match(part, /Hi Mary Ann,/)
+  for (const part of [lib.body.subject, lib.body.text, lib.body.html, lib.body.from, lib.body.reply_to]) assert.doesNotMatch(part, /nevian/i)
+  for (const part of [lib.body.text, lib.body.html]) assert.doesNotMatch(part, /golden tool|LLC|Cheyenne/i)
+
+  // Capitals and spaces around the email at checkout still find the Lead.
+  r = await ipn({ ...sale, email: '  LEAD@Example.COM ', order_id: 'ORDER3' })
+  assert.deepEqual([r.status, r.emails.length, r.emails[0].headers['idempotency-key']], [200, 1, 'library-ORDER3'])
+  assert.deepEqual(r.emails[0].body.to, ['lead@example.com'])
+
+  // The lookup fails: not OK (Digistore24 calls again) and no email at all, not even the Golden Tool one.
+  r = await ipn({ ...sale, email: DB_DOWN, order_id: 'ORDER4' })
+  assert.deepEqual([r.status, r.text, r.emails.length], [500, 'DB error', 0])
 
   // An add-on in the same order: an entitlement, no second email.
   r = await ipn({ ...sale, product_id: '2', product_name: 'Golden Freedom' })
@@ -94,6 +136,12 @@ try {
   for (resendStatus of [500, 401]) assert.equal((await ipn(sale)).status, 500)
   resendStatus = 422
   assert.equal((await ipn(sale)).status, 200)
+
+  // The log says which email went out, and the order, never the address.
+  await new Promise((r) => setTimeout(r, 300)) // the function's last lines reach `out` a moment after its answers
+  assert.match(out, /email=golden_tool sent order=ORDER1 /)
+  assert.match(out, /email=library sent order=ORDER2 /)
+  assert.doesNotMatch(out, /example\.com/i)
 
   console.log('ipn test OK')
 } catch (e) {
