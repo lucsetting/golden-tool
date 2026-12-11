@@ -8,9 +8,11 @@ The account of the Library of The Sacred Test (`thesacredtest.com/app`, ADR 0004
 |---|---|
 | `link` `{token}` | `200 {email}`: the link can still create the password (the Library fills the email in). `404 {error:"invalid"}` unknown token, `410 {error:"used"}` the password was already created, `403 {error:"refunded"}` the buyer is `refunded`. |
 | `set_password` `{token, password}` | `200 {email}`: the Auth account is created with the email confirmed, or, when an account with that email already exists (the Golden Tool app's included), its password changes. Every link of that email stops working and `password_set_at` is set. The Library then signs in with email and password. `400 {error:"weak"}` shorter than 6 (the project's minimum); link errors as above. |
-| `status` `{email}` | `200 {state}`, what the Library's entry shows: `refunded` (the Comprador da Library was refunded: the Library says so, with the support email), `not_found`, `password`, `link_sent`. |
-| `forgot` `{email}` | `200 {ok:true}`, whoever asks. A refunded Comprador da Library gets no link and no email. |
+| `status` `{email}` | `200 {state}`, for the Library's entry: `password` (the password exists: the entry asks for it), `link_sent` (an active buyer without a password: a new link goes by email), `not_found`, `refunded` (the Comprador da Library was refunded: the Library says so, with the support email). `500` when that email could not go (its link is deleted, so asking again can send). |
+| `forgot` `{email}` | "Forgot password?": a new link by email to an active buyer. `200 {ok:true}` whatever happened, so the answer never tells whether an email bought. A refunded Comprador da Library gets no link and no email. |
 | anything else | `400`; not `POST`: `405`; database or Auth failure: `500 {error:"server"}` |
+
+The address in `status` and `forgot` is trimmed and lowercased. At most one link email per address every 5 minutes: a link of that email made in the last 5 minutes (asked for here, or the purchase's E-mail da Library from `digistore-ipn`) holds the next one back, and the answer stays the same. Those emails come from "The Sacred Test <support@thesacredtest.com>" with `SACRED_TEST_RESEND_API_KEY`, like the E-mail da Library (`_shared/sacred-test.ts`); nothing of Nevian or Golden Tool in them.
 
 Every action refuses a refunded Comprador da Library (`digistore-ipn` marks them on a refund, chargeback or missed payment), in the buyer lookup they share. A link is looked up by the SHA-256 of its token; the token itself is never stored. Logs never carry an address, a token or a password.
 
@@ -22,7 +24,7 @@ Create the tables and the function first (sections 4 to 6 of `supabase/schema.sq
 npx supabase functions deploy library-account --no-verify-jwt
 ```
 
-No Supabase token check: the buyer has no session yet. `supabase/config.toml` sets `verify_jwt = false` for this function, so any deploy from the repository root keeps it off; `--no-verify-jwt` does the same. The token of the Link de senha is the proof. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically.
+No Supabase token check: the buyer has no session yet. `supabase/config.toml` sets `verify_jwt = false` for this function, so any deploy from the repository root keeps it off; `--no-verify-jwt` does the same. The token of the Link de senha is the proof. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically; `SACRED_TEST_RESEND_API_KEY` is the secret `digistore-ipn` already uses.
 
 URL used by the Library: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/library-account`
 
@@ -32,4 +34,4 @@ URL used by the Library: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/libr
 node supabase/functions/digistore-ipn/test.mjs
 ```
 
-Needs `deno`. The last block of that file runs this function against a stand-in for the database and Auth that keeps what it writes: a valid, unknown, used and refunded link, a short password, a new account, an account that already existed, `status` and `forgot` for a refunded buyer. Run it before each deploy.
+Needs `deno`. The last block of that file runs this function against a stand-in for the database, Auth and Resend that keeps what it writes: a valid, unknown, used and refunded link, a short password, a new account, an account that already existed, each `status` answer (`refunded` included), `forgot` (nothing for a refunded buyer), the 5-minute limit and an email that does not go. Run it before each deploy.

@@ -5,11 +5,16 @@
 //   the account that already has this email (the Golden Tool app's included); every Link de senha of that email stops
 //   working; library_buyers.password_set_at is set. -> 200 {email}; the Library then signs in with email and password.
 //   Shorter than the project's minimum -> 400 weak. Link errors as above.
-// - status {email} -> 200 {state}: refunded · not_found · password · link_sent. forgot {email} -> 200 {ok:true} always.
+// - status {email} -> 200 {state}: password (the password exists), link_sent (an active buyer without a password: a new Link
+//   de senha goes by email), not_found, refunded. 500 when that email could not go.
+// - forgot {email} -> a new Link de senha by email to an active buyer; 200 {ok:true} whatever happened.
+// - At most one Link de senha email per address every 5 minutes. Emails come from The Sacred Test through its Resend key;
+//   never a Supabase Auth email.
 // - A refunded Comprador da Library is refused by every action, in the one buyer lookup they all share.
 // - Logs never carry an address, a token or a password.
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
-import { hashToken } from '../_shared/sacred-test.ts'
+import { type Email, sendEmail } from '../_shared/resend.ts'
+import { createPasswordLink, forgotPasswordEmail, hashToken, passwordLinkEmail, SACRED_TEST } from '../_shared/sacred-test.ts'
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -26,8 +31,8 @@ const REFUNDED: Fail = { status: 403, error: 'refunded' }
 
 /** The Comprador da Library of this email (lowercase) while active, null when there is none. A refunded one is refused
  *  here, for every action: 403 refunded. */
-async function activeBuyer(db: SupabaseClient, email: string): Promise<{ password_set_at: string | null } | null | Fail> {
-  const buyer = await db.from('library_buyers').select('status, password_set_at').eq('email', email).maybeSingle()
+async function activeBuyer(db: SupabaseClient, email: string): Promise<{ name: string; password_set_at: string | null } | null | Fail> {
+  const buyer = await db.from('library_buyers').select('name, status, password_set_at').eq('email', email).maybeSingle()
   if (buyer.error) return log('buyer lookup', buyer.error.message)
   if (buyer.data && buyer.data.status !== 'active') return REFUNDED
   return buyer.data
@@ -72,21 +77,38 @@ async function setPassword(db: SupabaseClient, token: unknown, password: unknown
   return { email }
 }
 
-const lower = (email: unknown): string => (typeof email === 'string' ? email.trim().toLowerCase() : '')
+const LINK_EVERY_MS = 5 * 60_000 // at most one Link de senha email per address in this time
 
-/** What the Library's entry shows for this email. */
-async function status(db: SupabaseClient, email: unknown): Promise<{ state: string } | Fail> {
-  const buyer = await activeBuyer(db, lower(email))
-  if (!buyer) return { state: 'not_found' }
-  if ('error' in buyer) return buyer === REFUNDED ? { state: 'refunded' } : buyer
-  // #27: link_sent sends a new Link de senha here (at most one every 5 minutes).
-  return { state: buyer.password_set_at ? 'password' : 'link_sent' }
+/** Emails a new Link de senha, unless a link of this email was made in the last 5 minutes (asked for here, or the
+ *  purchase's E-mail da Library): then nothing goes. A link whose email did not go is deleted, so asking again can send one.
+ *  ponytail: two requests at the same instant can both send; a lock per email if that ever matters. */
+async function sendLink(db: SupabaseClient, email: string, write: (url: string) => Email): Promise<Fail | undefined> {
+  const since = new Date(Date.now() - LINK_EVERY_MS).toISOString()
+  const recent = await db.from('library_password_links').select('id').eq('email', email).gte('created_at', since).limit(1)
+  if (recent.error) return log('recent links', recent.error.message)
+  if (recent.data.length) { console.log('library-account link email held back (one every 5 minutes)'); return undefined }
+  const link = await createPasswordLink(db, email)
+  if ('error' in link) return log('link insert', link.error)
+  const bad = await sendEmail(SACRED_TEST, `password-link-${link.tokenHash}`, write(link.url))
+  if (!bad) { console.log('library-account link email sent'); return undefined }
+  await db.from('library_password_links').delete().eq('token_hash', link.tokenHash)
+  return log('email', bad.msg.replaceAll(email, '<email>')) // Resend may quote the address
 }
 
-/** "Forgot password?": a new Link de senha for an active Comprador da Library (#27 sends it); the same answer for anyone. */
-async function forgot(db: SupabaseClient, email: unknown): Promise<{ ok: true } | Fail> {
-  const buyer = await activeBuyer(db, lower(email))
-  if (buyer && 'error' in buyer && buyer !== REFUNDED) return buyer
+/** What the Library's entry shows after the email. */
+async function status(db: SupabaseClient, email: string): Promise<{ state: string } | Fail> {
+  const buyer = await activeBuyer(db, email)
+  if (!buyer) return { state: 'not_found' }
+  if ('error' in buyer) return buyer === REFUNDED ? { state: 'refunded' } : buyer
+  if (buyer.password_set_at) return { state: 'password' }
+  return await sendLink(db, email, (url) => passwordLinkEmail(email, buyer.name, url)) ?? { state: 'link_sent' }
+}
+
+/** "Forgot password?": a new Link de senha to an active Comprador da Library; a refunded one gets nothing. The answer is the
+ *  same whatever happened, so it never tells whether an email bought; failures are only logged. */
+async function forgot(db: SupabaseClient, email: string): Promise<{ ok: true }> {
+  const buyer = await activeBuyer(db, email)
+  if (buyer && !('error' in buyer)) await sendLink(db, email, (url) => forgotPasswordEmail(email, buyer.name, url))
   return { ok: true }
 }
 
@@ -100,11 +122,13 @@ Deno.serve(async (req) => {
   const f = body as Record<string, unknown>
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
-  let result: { email: string } | { state: string } | { ok: true } | Fail
+  // status and forgot take the email as typed: trimmed and lowercased, like library_buyers keeps it.
+  const email = typeof f.email === 'string' ? f.email.trim().toLowerCase() : ''
+  let result: Record<string, unknown> | Fail
   if (f.action === 'link') result = await checkLink(db, f.token)
   else if (f.action === 'set_password') result = await setPassword(db, f.token, f.password)
-  else if (f.action === 'status') result = await status(db, f.email)
-  else if (f.action === 'forgot') result = await forgot(db, f.email)
+  else if (f.action === 'status') result = email ? await status(db, email) : { status: 400, error: 'bad_request' }
+  else if (f.action === 'forgot') result = email ? await forgot(db, email) : { status: 400, error: 'bad_request' }
   else return reply(400, { error: 'unknown_action' })
-  return 'error' in result ? reply(result.status, { error: result.error }) : reply(200, result)
+  return 'error' in result ? reply(result.status as number, { error: result.error }) : reply(200, result)
 })
