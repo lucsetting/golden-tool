@@ -91,9 +91,21 @@ _Avoid_: Lifetime plan, subscription
 Someone who left a first name and email at thesacredtest.com/thrive. A Golden Tool payment made with that email gets the Library email instead of the access email.
 _Avoid_: Subscriber, contact, customer
 
+**Comprador da Library**:
+The Lead who paid with the same email, or one of the buyers from before 10/12/2026 who were added. Only they create a password and open the Library; a refund or chargeback closes it for them.
+_Avoid_: Customer, subscriber, member
+
 **Library email (E-mail da Library)**:
-The email a Lead gets for a Golden Tool payment: only The Sacred Test in it, with a personal link that opens the Library with the Lead's name and email.
+The email a Comprador da Library gets from The Sacred Test for a Golden Tool payment made with a Lead's email: only The Sacred Test in it, with the Link de senha to create the password of the Conta.
 _Avoid_: Welcome email, access email (that one is Golden Tool's)
+
+**Link de senha**:
+The personal link, in the Library email or asked for at the Library's entry, that lets a Comprador da Library create the password without typing anything else. It works until the password is created; "Forgot password?" sends another to change it.
+_Avoid_: Magic link, access link, invite
+
+**Conta**:
+What a Comprador da Library keeps: first name, Mornings, Journal and what was written or marked in the products. It lives on the server and opens on any device with the email and password.
+_Avoid_: Login, registration, user
 
 ### Golden Freedom (debts)
 
