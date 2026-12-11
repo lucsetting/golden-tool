@@ -1,5 +1,6 @@
 // Digistore24 IPN -> Golden Tool: the access email for the app itself (when the buyer is a Lead of The Sacred Test: the
-// Comprador da Library, a Link de senha and the E-mail da Library instead), entitlements for the add-ons.
+// Comprador da Library, a Link de senha and the E-mail da Library instead), entitlements for the add-ons. A refund,
+// chargeback or missed payment of the app marks the Comprador da Library refunded, if there is one.
 // Contract (Digistore24 IPN guide + official ipn_receiver.php example):
 //   https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf
 //   https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php
@@ -137,7 +138,17 @@ Deno.serve(async (req) => {
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
 
   if (product === 'app') {
-    if (!grant) { console.log(`ipn ${event} for the app itself: nothing to change order=${order_id}`); return OK() }
+    if (!grant) {
+      // A refund, chargeback or missed payment closes the Library of a Comprador da Library. An update, never an insert:
+      // a direct Golden Tool purchase has no row, and stays without effect.
+      const { data, error } = await db.from('library_buyers').update({ status: 'refunded', updated_at: new Date().toISOString() }).eq('email', email).select('email')
+      if (error) {
+        console.log(`ipn db error event=${event} order=${order_id}: ${error.message}`)
+        return fail(500, 'DB error') // non-OK so Digistore24 retries
+      }
+      console.log(`ipn ${event} for the app itself -> ${data.length ? 'Comprador da Library refunded' : 'no Comprador da Library, nothing to change'} order=${order_id}`)
+      return OK()
+    }
     // A Lead (the same email given at /thrive) gets the E-mail da Library; anyone else gets Golden Tool (ADR 0003 of
     // sacred-test-site). Logs name the email sent, never the address.
     const { data: lead, error } = await db.from('sacred_leads').select('name').eq('email', email).maybeSingle()

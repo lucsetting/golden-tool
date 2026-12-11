@@ -17,6 +17,9 @@ let resendBody = '{}'
 const DB_DOWN = 'dbdown@example.com'
 const WRITE_DOWN = 'writedown@example.com'
 const LEADS = { 'lead@example.com': 'Mary Ann', [WRITE_DOWN]: 'Wes' }
+// The stand-in library_buyers: email -> row. A purchase by a Lead adds the row (its status untouched, like the upsert); a
+// refund changes the row of its email, if there is one, and returns it.
+const BUYERS = {}
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 const stub = createServer((req, res) => {
   let raw = ''
@@ -29,7 +32,13 @@ const stub = createServer((req, res) => {
       if (email === DB_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
       return res.writeHead(200, json).end(JSON.stringify(email in LEADS ? [{ name: LEADS[email] }] : []))
     }
-    if (u.pathname === '/rest/v1/library_buyers' && JSON.parse(raw || '{}').email === WRITE_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
+    if (u.pathname === '/rest/v1/library_buyers') {
+      const body = JSON.parse(raw || '{}')
+      const email = req.method === 'PATCH' ? (u.searchParams.get('email') ?? '').replace(/^eq\./, '') : body.email
+      if (email === WRITE_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
+      if (req.method === 'PATCH') return res.writeHead(200, json).end(JSON.stringify(email in BUYERS ? [Object.assign(BUYERS[email], body)] : []))
+      BUYERS[email] = { status: 'active', ...BUYERS[email], ...body }
+    }
     res.writeHead(req.url === '/emails' ? resendStatus : 201, json).end(req.url === '/emails' ? resendBody : '{}')
   })
 })
@@ -152,9 +161,33 @@ try {
   assert.deepEqual([r.status, r.emails.length, r.db.length], [200, 0, 1])
   assert.equal(r.db[0].body.product, 'lifetime')
 
-  // A refund of the app itself, and a product that is not ours: accepted, nothing done.
+  // A refund of the app bought by a Comprador da Library closes the Library: their row turns refunded, by an update
+  // (never an insert). No email.
+  assert.equal(BUYERS['lead@example.com'].status, 'active')
+  r = await ipn({ ...sale, event: 'on_refund', email: 'Lead@Example.com', order_id: 'ORDER2' })
+  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length], [200, 'OK', 0, 1])
+  const refund = r.db[0]
+  const ru = new URL(refund.path, 'http://x')
+  assert.deepEqual([refund.method, ru.pathname, ru.searchParams.get('email')], ['PATCH', '/rest/v1/library_buyers', 'eq.lead@example.com'])
+  assert.equal(refund.headers.authorization, 'Bearer test-role')
+  assert.deepEqual(Object.keys(refund.body).sort(), ['status', 'updated_at'])
+  assert.equal(BUYERS['lead@example.com'].status, 'refunded')
+  // A chargeback or a missed payment the same way.
+  for (const event of ['on_chargeback', 'on_payment_missed']) {
+    BUYERS['lead@example.com'].status = 'active'
+    r = await ipn({ ...sale, event, email: 'lead@example.com', order_id: 'ORDER2' })
+    assert.deepEqual([r.status, r.text, r.emails.length, r.db.map((w) => [w.method, w.body.status])], [200, 'OK', 0, [['PATCH', 'refunded']]], event)
+    assert.equal(BUYERS['lead@example.com'].status, 'refunded', event)
+  }
+  // A direct Golden Tool purchase has no Comprador da Library: the update reaches no row and creates none.
   r = await ipn({ ...sale, event: 'on_refund' })
-  assert.deepEqual([r.status, r.emails.length, r.db.length], [200, 0, 0])
+  assert.deepEqual([r.status, r.text, r.emails.length, r.db.map((w) => w.method)], [200, 'OK', 0, ['PATCH']])
+  assert.ok(!('buyer@example.com' in BUYERS))
+  // The update fails: not OK, so Digistore24 calls again.
+  r = await ipn({ ...sale, event: 'on_chargeback', email: WRITE_DOWN, order_id: 'ORDER6' })
+  assert.deepEqual([r.status, r.text, r.emails.length], [500, 'DB error', 0])
+
+  // A product that is not ours: accepted, nothing done.
   r = await ipn({ ...sale, product_name: 'Some other product' })
   assert.deepEqual([r.status, r.emails.length, r.db.length], [200, 0, 0])
 
@@ -185,6 +218,9 @@ try {
   assert.match(out, /email=golden_tool sent order=ORDER1 /)
   assert.match(out, /email=library sent order=ORDER2 /)
   assert.match(out, /email failed email=library order=ORDER2 retry=false: 409/)
+  assert.match(out, /ipn on_payment_missed for the app itself -> Comprador da Library refunded order=ORDER2/)
+  assert.match(out, /ipn on_refund for the app itself -> no Comprador da Library, nothing to change order=ORDER1/)
+  assert.match(out, /ipn db error event=on_chargeback order=ORDER6/)
   assert.doesNotMatch(out, /example\.com/i)
   assert.ok(!out.includes(token), 'never the Link de senha in the log')
 
@@ -413,6 +449,16 @@ try {
     assert.deepEqual([r.status, r.json], [200, { email: 'gt@example.com' }])
     assert.deepEqual(users.filter((x) => x.email === 'gt@example.com').map((x) => [x.id, x.password, x.email_confirm]), [[GIL_ID, 'library-pass', true]])
     assert.ok(!requests.some((q) => q.method === 'POST' && q.path === '/auth/v1/admin/users'), 'no account created')
+
+    // status: a refunded Comprador da Library hears refunded (the Library shows why it is closed), capitals and spaces
+    // around the email included.
+    r = await call({ action: 'status', email: ' Refunded@Example.com ' })
+    assert.deepEqual([r.status, r.json, r.cors], [200, { state: 'refunded' }, '*'])
+    // forgot: the same answer as for anyone, but no Link de senha is made and nothing is sent.
+    r = await call({ action: 'forgot', email: 'refunded@example.com' })
+    assert.deepEqual([r.status, r.json, r.cors], [200, { ok: true }, '*'])
+    assert.ok(!requests.some((q) => q.method !== 'GET' || q.path.startsWith('/emails')), 'nothing written, nothing sent')
+    assert.equal(links.filter((l) => l.email === 'refunded@example.com').length, 1)
 
     // Anything else: refused.
     r = await call({ action: 'nothing' })

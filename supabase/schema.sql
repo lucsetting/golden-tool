@@ -38,7 +38,8 @@ alter table public.sacred_leads enable row level security;
 
 -- 4) Compradores da Library of The Sacred Test (ADR 0004 of sacred-test-site): the Lead who paid (written by digistore-ipn)
 --    or an imported buyer. Email trimmed and in lowercase. password_set_at stays null until the Library password is created.
---    Only the service role writes; a signed-in buyer reads their own row (the Library shows the name from it).
+--    Only the service role writes; a signed-in buyer reads their own row (the Library shows the name from it). A refunded
+--    buyer (digistore-ipn, on a refund, chargeback or missed payment) still reads it: the Library shows them why it is closed.
 create table if not exists public.library_buyers (
   email text primary key check (email = lower(btrim(email))),
   name text not null default '',

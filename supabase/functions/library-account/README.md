@@ -8,9 +8,11 @@ The account of the Library of The Sacred Test (`thesacredtest.com/app`, ADR 0004
 |---|---|
 | `link` `{token}` | `200 {email}`: the link can still create the password (the Library fills the email in). `404 {error:"invalid"}` unknown token, `410 {error:"used"}` the password was already created, `403 {error:"refunded"}` the buyer is `refunded`. |
 | `set_password` `{token, password}` | `200 {email}`: the Auth account is created with the email confirmed, or, when an account with that email already exists (the Golden Tool app's included), its password changes. Every link of that email stops working and `password_set_at` is set. The Library then signs in with email and password. `400 {error:"weak"}` shorter than 6 (the project's minimum); link errors as above. |
+| `status` `{email}` | `200 {state}`, what the Library's entry shows: `refunded` (the Comprador da Library was refunded: the Library says so, with the support email), `not_found`, `password`, `link_sent`. |
+| `forgot` `{email}` | `200 {ok:true}`, whoever asks. A refunded Comprador da Library gets no link and no email. |
 | anything else | `400`; not `POST`: `405`; database or Auth failure: `500 {error:"server"}` |
 
-A link is looked up by the SHA-256 of its token; the token itself is never stored. Logs never carry an address, a token or a password.
+Every action refuses a refunded Comprador da Library (`digistore-ipn` marks them on a refund, chargeback or missed payment), in the buyer lookup they share. A link is looked up by the SHA-256 of its token; the token itself is never stored. Logs never carry an address, a token or a password.
 
 ## Deploy
 
@@ -30,4 +32,4 @@ URL used by the Library: `https://YOUR-PROJECT-REF.supabase.co/functions/v1/libr
 node supabase/functions/digistore-ipn/test.mjs
 ```
 
-Needs `deno`. The last block of that file runs this function against a stand-in for the database and Auth that keeps what it writes: a valid, unknown, used and refunded link, a short password, a new account, an account that already existed. Run it before each deploy.
+Needs `deno`. The last block of that file runs this function against a stand-in for the database and Auth that keeps what it writes: a valid, unknown, used and refunded link, a short password, a new account, an account that already existed, `status` and `forgot` for a refunded buyer. Run it before each deploy.
