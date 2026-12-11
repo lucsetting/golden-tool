@@ -80,6 +80,7 @@ set role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000a","session_id":"00000000-0000-0000-0000-0000000000aa","email":"maria@example.com","role":"authenticated"}', false);
 do $$ begin
   assert (select count(*) from public.library_accounts) = 0, 'Maria sees no row before saving';
+  assert (select count(*) from public.library_buyers) = 1, 'Maria reads her own purchase row, and only hers';
   perform pg_temp.save('00000000-0000-0000-0000-00000000000a', '{"journal": "first"}');
   perform pg_temp.save('00000000-0000-0000-0000-00000000000a', '{"journal": "second"}');
   assert (select state ->> 'journal' from public.library_accounts) = 'second', 'the last write wins';
@@ -107,6 +108,7 @@ set role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000000c","session_id":"00000000-0000-0000-0000-0000000000cc","email":"ron@example.com","role":"authenticated"}', false);
 do $$ begin
   assert (select count(*) from public.library_accounts) = 0, 'a refunded buyer reads nothing';
+  assert (select status from public.library_buyers) = 'refunded', 'a refunded buyer still reads his own status';
   assert pg_temp.denied($q$ select pg_temp.save('00000000-0000-0000-0000-00000000000c', '{"journal": "new"}') $q$),
     'a refunded buyer cannot write';
   update public.library_accounts set state = '{}';
@@ -125,6 +127,7 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-0000000
 do $$ begin
   assert pg_temp.denied($q$ select pg_temp.save('00000000-0000-0000-0000-00000000000e', '{}') $q$),
     'no Conta before the Library password exists';
+  assert (select count(*) from public.library_buyers) = 0, 'nor the purchase row (name, status) before the password exists';
 end $$;
 reset role;
 insert into public.library_accounts (user_id, state) values ('00000000-0000-0000-0000-00000000000e', '{"journal": "nora"}');

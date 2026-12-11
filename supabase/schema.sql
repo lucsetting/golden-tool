@@ -54,7 +54,7 @@ create table if not exists public.library_buyers (
 alter table public.library_buyers add column if not exists import_email_at timestamptz; -- also adds it to an existing table
 alter table public.library_buyers enable row level security;
 create policy "read own library buyer" on public.library_buyers for select
-  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')));
+  using (lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) and password_set_at is not null);
 
 -- 5) Links de senha: only the SHA-256 (lowercase hex) of each token. A link is valid until used_at is set; library-account
 --    sets it on every link of the email when the password is created. No policy at all: only the service role reads or writes.
