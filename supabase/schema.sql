@@ -73,3 +73,19 @@ create or replace function public.library_auth_user_id(p_email text) returns uui
 $$ select id from auth.users where lower(email) = lower(p_email) limit 1 $$;
 revoke all on function public.library_auth_user_id(text) from public, anon, authenticated;
 grant execute on function public.library_auth_user_id(text) to service_role;
+
+-- 7) Contas of The Sacred Test Library (ADR 0004 of sacred-test-site): the Library's whole state per account, as JSON (the
+--    same shape the Library keeps on the phone: Mornings, Seal, Promises, Journal, product marks). Whole-row writes, the
+--    last one wins. A signed-in user reads and writes only their own row, and only while the Comprador da Library of the
+--    email in their token is active (a refund closes the Conta; the row is kept). Checked by supabase/check-rls.sh.
+create table if not exists public.library_accounts (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  state jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.library_accounts enable row level security;
+create policy "own library account while active" on public.library_accounts for all
+  using (auth.uid() = user_id and exists (select 1 from public.library_buyers b
+    where b.email = lower(coalesce(auth.jwt() ->> 'email', '')) and b.status = 'active'))
+  with check (auth.uid() = user_id and exists (select 1 from public.library_buyers b
+    where b.email = lower(coalesce(auth.jwt() ->> 'email', '')) and b.status = 'active'));
