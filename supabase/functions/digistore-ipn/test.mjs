@@ -609,7 +609,13 @@ try {
     r = await call({ action: 'forgot', email: 'joe@example.com' })
     assert.deepEqual([r.status, r.json], [200, { ok: true }])
     resendStatus = 200
-    for (const action of ['status', 'forgot']) assert.deepEqual((await call({ action })).status, 400, action)
+    // status without an email: 400. forgot gives its one answer whatever the email is, empty or invalid included, without
+    // looking anything up.
+    assert.equal((await call({ action: 'status' })).status, 400)
+    for (const email of [undefined, '', '  ', 'not-an-email', 42]) {
+      r = await call({ action: 'forgot', email })
+      assert.deepEqual([r.status, r.json, requests.length], [200, { ok: true }, 0], String(email))
+    }
 
     // Anything else: refused.
     r = await call({ action: 'nothing' })

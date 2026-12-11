@@ -9,14 +9,15 @@
 //   Shorter than the project's minimum -> 400 weak. Link errors as above.
 // - status {email} -> 200 {state}: password (the password exists), link_sent (an active buyer without a password: a new Link
 //   de senha goes by email), not_found, refunded. 500 when that email could not go.
-// - forgot {email} -> a new Link de senha by email to an active buyer; 200 {ok:true} whatever happened.
+// - forgot {email} -> a new Link de senha by email to an active buyer; 200 {ok:true} whatever happened (an empty or invalid
+//   email included).
 // - At most one Link de senha email per address every 5 minutes. Emails come from The Sacred Test through its Resend key;
 //   never a Supabase Auth email.
 // - A refunded Comprador da Library is refused by every action, in the one buyer lookup they all share.
 // - Logs never carry an address, a token or a password.
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 import { type Email, maskEmails, sendEmail } from '../_shared/resend.ts'
-import { createPasswordLink, forgotPasswordEmail, hashToken, passwordLinkEmail, SACRED_TEST, siteCors } from '../_shared/sacred-test.ts'
+import { createPasswordLink, EMAIL_RE, forgotPasswordEmail, hashToken, passwordLinkEmail, SACRED_TEST, siteCors } from '../_shared/sacred-test.ts'
 
 const CORS = {
   'access-control-allow-methods': 'POST, OPTIONS',
@@ -27,6 +28,7 @@ const MIN_PASSWORD = 6 // the project's minimum in Supabase Auth
 type Fail = { status: number; error: string }
 const SERVER: Fail = { status: 500, error: 'server' }
 const REFUNDED: Fail = { status: 403, error: 'refunded' }
+const INVALID: Fail = { status: 404, error: 'invalid' }
 
 /** The Comprador da Library of this email (lowercase) while active, null when there is none. A refunded one is refused
  *  here, for every action: 403 refunded. */
@@ -39,13 +41,13 @@ async function activeBuyer(db: SupabaseClient, email: string): Promise<{ name: s
 
 /** The email of a Link de senha that can still create the password, or why not. */
 async function checkLink(db: SupabaseClient, token: unknown): Promise<{ email: string } | Fail> {
-  if (typeof token !== 'string' || !token) return { status: 404, error: 'invalid' }
+  if (typeof token !== 'string' || !token) return INVALID
   const link = await db.from('library_password_links').select('email, used_at').eq('token_hash', await hashToken(token)).maybeSingle()
   if (link.error) return log('link lookup', link.error.message)
-  if (!link.data) return { status: 404, error: 'invalid' }
+  if (!link.data) return INVALID
   if (link.data.used_at) return { status: 410, error: 'used' }
   const buyer = await activeBuyer(db, link.data.email)
-  if (!buyer) return { status: 404, error: 'invalid' }
+  if (!buyer) return INVALID
   if ('error' in buyer) return buyer
   return { email: link.data.email }
 }
@@ -133,7 +135,7 @@ Deno.serve(async (req) => {
   if (f.action === 'link') result = await checkLink(db, f.token)
   else if (f.action === 'set_password') result = await setPassword(db, f.token, f.password)
   else if (f.action === 'status') result = email ? await status(db, email) : { status: 400, error: 'bad_request' }
-  else if (f.action === 'forgot') result = email ? await forgot(db, email) : { status: 400, error: 'bad_request' }
+  else if (f.action === 'forgot') result = EMAIL_RE.test(email) ? await forgot(db, email) : { ok: true }
   else return reply(400, { error: 'unknown_action' })
   return 'error' in result ? reply(result.status as number, { error: result.error }) : reply(200, result)
 })
