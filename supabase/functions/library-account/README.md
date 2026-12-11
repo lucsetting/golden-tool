@@ -14,7 +14,7 @@ A link is looked up by the SHA-256 of its token; the token itself is never store
 
 ## Deploy
 
-Create the tables and the function first (sections 4 to 6 of `supabase/schema.sql`, in the SQL editor), then:
+Create the tables and the function first (sections 4 to 7 of `supabase/schema.sql`, in the SQL editor; section 7, `library_accounts`, is the Conta the Library itself reads and writes), then:
 
 ```bash
 npx supabase functions deploy library-account --no-verify-jwt
