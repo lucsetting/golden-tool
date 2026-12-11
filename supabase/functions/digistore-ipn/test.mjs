@@ -1,5 +1,5 @@
 // Runs index.ts locally (needs deno) against a stand-in for Resend and for the database, and checks each case.
-// Usage: node supabase/functions/digistore-ipn/test.mjs   -> prints "ipn test OK" or throws.
+// Usage: node supabase/functions/digistore-ipn/test.mjs   -> prints "ipn test OK" and "lead test OK" (sacred-lead, at the end) or throws.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -101,4 +101,89 @@ try {
   throw e
 } finally {
   fn.kill(); stub.close()
+}
+
+// sacred-lead (../sacred-lead/index.ts): the Lead from /thrive. Its own stand-in for the database and its own port, so it runs apart from the IPN cases.
+{
+  const writes = [] // every request the function makes to the database: { path, headers, body }
+  let dbStatus = 201
+  const db = createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c)).on('end', () => {
+      writes.push({ path: req.url, headers: req.headers, body: JSON.parse(raw || 'null') })
+      res.writeHead(dbStatus, { 'content-type': 'application/json' }).end('{}')
+    })
+  })
+  await new Promise((r) => db.listen(0, '127.0.0.1', r))
+  // Deno.serve listens on 8000 like the IPN function; the wrapper moves it to 8001 without touching index.ts.
+  const leadFile = join(dirname(fileURLToPath(import.meta.url)), '..', 'sacred-lead', 'index.ts')
+  const lead = spawn('deno', ['eval', '--ext=ts', `const s = Deno.serve; (Deno as any).serve = (h: any) => s({ port: 8001 }, h); await import(${JSON.stringify(`file://${leadFile}`)})`], {
+    env: { ...process.env, DENO_NO_PACKAGE_JSON: '1', SUPABASE_URL: `http://127.0.0.1:${db.address().port}`, SUPABASE_SERVICE_ROLE_KEY: 'test-role' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let leadOut = ''
+  lead.stdout.on('data', (d) => (leadOut += d)); lead.stderr.on('data', (d) => (leadOut += d))
+  const leadUrl = 'http://127.0.0.1:8001/'
+  for (let i = 0; ; i++) {
+    try { await fetch(leadUrl); break } catch { if (i > 100) throw new Error(`sacred-lead did not start:\n${leadOut}`); await new Promise((r) => setTimeout(r, 200)) }
+  }
+  // What /thrive sends (sendLead): a text body with the JSON, as a beacon.
+  async function send(body, method = 'POST') {
+    writes.length = 0
+    const res = await fetch(leadUrl, { method, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined, headers: { 'content-type': 'text/plain;charset=UTF-8' } })
+    return { status: res.status, cors: res.headers.get('access-control-allow-origin'), writes: [...writes] }
+  }
+  const thrive = {
+    funnel: 'flourish_en', email: '  Lead@Example.COM ', name: 'Ann', answers: [7, 2, 1], balance: 7, unlocked: ['a'],
+    tracking: { utm_source: 'FB', fbclid: 'abc' }, lang: 'en-US', tz: 'America/New_York', page: '/thrive/',
+  }
+  try {
+    // Saved: email in lowercase without the spaces, the name, the time. The quiz, tracking and anything else are dropped.
+    let r = await send(thrive)
+    assert.deepEqual([r.status, r.cors, r.writes.length], [204, '*', 1])
+    const w = r.writes[0]
+    const u = new URL(w.path, 'http://x')
+    assert.equal(u.pathname, '/rest/v1/sacred_leads')
+    assert.equal(u.searchParams.get('on_conflict'), 'email')
+    assert.match(w.headers.prefer, /resolution=merge-duplicates/)
+    assert.equal(w.headers.authorization, 'Bearer test-role')
+    assert.deepEqual(Object.keys(w.body).sort(), ['email', 'name', 'updated_at'])
+    assert.deepEqual([w.body.email, w.body.name], ['lead@example.com', 'Ann'])
+    assert.ok(Math.abs(Date.parse(w.body.updated_at) - Date.now()) < 60_000, 'updated_at is now')
+
+    // The same email again: the newer name replaces the old one (upsert on email).
+    r = await send({ ...thrive, email: 'lead@example.com', name: 'Annie' })
+    assert.deepEqual([r.status, r.writes.length, r.writes[0].body.name, r.writes[0].body.email], [204, 1, 'Annie', 'lead@example.com'])
+    assert.match(r.writes[0].headers.prefer, /resolution=merge-duplicates/)
+
+    // The name: the characters the page strips are stripped here too, at most 60 characters. A missing name is saved empty.
+    r = await send({ email: 'lead@example.com', name: ` <b>"Jo&\`${'x'.repeat(80)}` })
+    assert.equal(r.status, 204)
+    assert.equal(r.writes[0].body.name, `bJo${'x'.repeat(57)}`)
+    r = await send({ email: 'lead@example.com' })
+    assert.deepEqual([r.status, r.writes[0].body.name], [204, ''])
+
+    // Not a valid email, or not JSON: 400, nothing written.
+    for (const bad of [{ ...thrive, email: 'not-an-email' }, { ...thrive, email: 'a@b' }, { ...thrive, email: 'a"b@example.com' }, { ...thrive, email: 42 }, { name: 'Ann' }, 'not json', '[]', 'null']) {
+      r = await send(bad)
+      assert.deepEqual([r.status, r.writes.length], [400, 0], JSON.stringify(bad))
+    }
+
+    // Only POST.
+    r = await send(null, 'GET')
+    assert.deepEqual([r.status, r.writes.length], [405, 0])
+
+    // The database fails: not 204.
+    dbStatus = 500
+    r = await send(thrive)
+    assert.equal(r.status, 500)
+    dbStatus = 201
+
+    console.log('lead test OK')
+  } catch (e) {
+    console.error(leadOut)
+    throw e
+  } finally {
+    lead.kill(); db.close()
+  }
 }
