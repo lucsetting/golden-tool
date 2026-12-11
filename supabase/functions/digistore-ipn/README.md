@@ -4,14 +4,14 @@ Receives Digistore24 IPNs. A payment for Golden Tool itself sends the buyer an e
 
 | Digistore24 event | Effect |
 |---|---|
-| `on_payment`, Golden Tool, the buyer is a Lead | `library_buyers` row upserted by email (the Lead's name, source `lead`, the order), a new `library_password_links` row, and the E-mail da Library to the buyer, from The Sacred Test: its button is the Link de senha. |
+| `on_payment`, Golden Tool, the buyer is a Lead | `library_buyers` row by email, `active` (a refunded Lead who buys again gets the Library back), with the Lead's name and the order; a new row has source `lead`, a row already there keeps its source, a new `library_password_links` row, and the E-mail da Library to the buyer, from The Sacred Test: its button is the Link de senha. |
 | `on_payment`, Golden Tool, anyone else | access email to the buyer: a link to the app and the address to sign in with. No row. |
 | `on_payment`, add-on | row `active` |
 | `on_refund`, `on_chargeback`, `on_payment_missed`, add-on | row `refunded` (inserted if missing) |
 | the same three for Golden Tool | the buyer's `library_buyers` row turns `refunded`, if there is one (an update, never an insert): the Library closes for a Comprador da Library, a direct Golden Tool purchase stays without effect. No email. |
 | `connection_test`, anything else, unknown product | `200 OK`, ignored (logged) |
 
-Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup, the Comprador da Library and its refund included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A 409 `concurrent_idempotent_requests` (the first call with that key still sending) is a 500, so Digistore24 calls again. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address.
+Bad signature: 403. Missing email/order_id: 400. DB failure (the Lead lookup, the Comprador da Library and its refund included: then no email at all), or the email not accepted by Resend: 500 (Digistore24 retries). The exceptions are Resend answering 422 (an address that cannot receive) or 409 (the order's `Idempotency-Key` already used for another message, such as a retry after the Lead changed their name): `200 OK`, logged. A 409 `concurrent_idempotent_requests` (the first call with that key still sending) is a 500, so Digistore24 calls again. A retried call for the same order sends no second email (`Idempotency-Key`: `access-<order>` or `library-<order>`). The log says `email=library` or `email=golden_tool` and the order, never the address: every log line masks any address in it, a database or Resend error included.
 
 An order with upsells arrives as one call per item, all with the same `order_id`; only the Golden Tool item sends the email.
 

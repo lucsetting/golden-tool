@@ -4,6 +4,9 @@ export type Sender = { keyEnv: string; fromEnv: string; from: string; replyTo: s
 export type Email = { to: string; subject: string; text: string; html: string }
 export type EmailError = { retry: boolean; msg: string }
 
+/** A log line with every email address in it (raw or URL-encoded) masked: a database or Resend error can quote one. */
+export const maskEmails = (line: string): string => line.replace(/[^\s"'<>()[\]{},;:]*(?:@|%40)[^\s"'<>()[\]{},;:]*/gi, '<email>')
+
 /** Escapes text for HTML (text and attribute values). */
 export const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 

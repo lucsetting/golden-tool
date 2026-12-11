@@ -17,9 +17,11 @@ let resendBody = '{}'
 const DB_DOWN = 'dbdown@example.com'
 const WRITE_DOWN = 'writedown@example.com'
 const LEADS = { 'lead@example.com': 'Mary Ann', [WRITE_DOWN]: 'Wes' }
-// The stand-in library_buyers: email -> row. A purchase by a Lead adds the row (its status untouched, like the upsert); a
-// refund changes the row of its email, if there is one, and returns it.
+// The stand-in library_buyers: email -> row. An update (PATCH) changes the row of its email, if there is one, and returns
+// it; an insert (POST) adds a row (with ignore-duplicates, never over one that is there). The database error of WRITE_DOWN
+// quotes the address, as a real one can.
 const BUYERS = {}
+const pick = (row) => row && [row.name, row.source, row.order_id, row.status]
 const sha256 = (s) => createHash('sha256').update(s).digest('hex')
 const stub = createServer((req, res) => {
   let raw = ''
@@ -35,9 +37,9 @@ const stub = createServer((req, res) => {
     if (u.pathname === '/rest/v1/library_buyers') {
       const body = JSON.parse(raw || '{}')
       const email = req.method === 'PATCH' ? (u.searchParams.get('email') ?? '').replace(/^eq\./, '') : body.email
-      if (email === WRITE_DOWN) return res.writeHead(500, json).end('{"message":"stand-in database down"}')
+      if (email === WRITE_DOWN) return res.writeHead(500, json).end(`{"message":"stand-in database down for ${email}"}`)
       if (req.method === 'PATCH') return res.writeHead(200, json).end(JSON.stringify(email in BUYERS ? [Object.assign(BUYERS[email], body)] : []))
-      BUYERS[email] = { status: 'active', ...BUYERS[email], ...body }
+      if (!(email in BUYERS && /ignore-duplicates/.test(req.headers.prefer ?? ''))) BUYERS[email] = { status: 'active', ...BUYERS[email], ...body }
     }
     res.writeHead(req.url === '/emails' ? resendStatus : 201, json).end(req.url === '/emails' ? resendBody : '{}')
   })
@@ -100,18 +102,15 @@ try {
   // A Lead of The Sacred Test pays with the email given at /thrive: the E-mail da Library, from The Sacred Test with its own key.
   // The Lead is looked up with the service role. The name is the Lead's, not the checkout's. Nothing of Nevian, Golden Tool or the company.
   r = await ipn({ ...sale, email: 'lead@example.com', order_id: 'ORDER2' })
-  assert.deepEqual([r.status, r.text, r.emails.length, r.db.length, r.lookups.length], [200, 'OK', 1, 2, 1])
+  assert.deepEqual([r.status, r.text, r.emails.length, r.lookups.length], [200, 'OK', 1, 1])
   assert.equal(r.lookups[0].headers.authorization, 'Bearer test-role')
-  // The Lead becomes a Comprador da Library with the Lead's name. Upserted by email: Digistore24 calling again never makes a second one.
-  const [buyer, saved] = r.db
-  const bu = new URL(buyer.path, 'http://x')
-  assert.deepEqual([buyer.method, bu.pathname, bu.searchParams.get('on_conflict')], ['POST', '/rest/v1/library_buyers', 'email'])
-  assert.match(buyer.headers.prefer, /resolution=merge-duplicates/)
-  assert.equal(buyer.headers.authorization, 'Bearer test-role')
-  assert.deepEqual(Object.keys(buyer.body).sort(), ['email', 'name', 'order_id', 'source', 'updated_at'])
-  assert.deepEqual([buyer.body.email, buyer.body.name, buyer.body.source, buyer.body.order_id], ['lead@example.com', 'Mary Ann', 'lead', 'ORDER2'])
+  // The Lead becomes a Comprador da Library with the Lead's name, active, from a Lead. One row per email: Digistore24
+  // calling again never makes a second one.
+  assert.deepEqual(pick(BUYERS['lead@example.com']), ['Mary Ann', 'lead', 'ORDER2', 'active'])
+  assert.ok(r.db.every((w) => w.headers.authorization === 'Bearer test-role'))
   // And a Link de senha: in the database only the SHA-256 of the token that the email carries.
-  assert.deepEqual([saved.method, new URL(saved.path, 'http://x').pathname], ['POST', '/rest/v1/library_password_links'])
+  const saved = r.db.find((w) => w.path === '/rest/v1/library_password_links')
+  assert.equal(saved.method, 'POST')
   assert.deepEqual(Object.keys(saved.body).sort(), ['email', 'token_hash'])
   assert.equal(saved.body.email, 'lead@example.com')
   const lib = r.emails[0]
@@ -138,7 +137,8 @@ try {
   r = await ipn({ ...sale, email: '  LEAD@Example.COM ', order_id: 'ORDER3' })
   assert.deepEqual([r.status, r.emails.length, r.emails[0].headers['idempotency-key']], [200, 1, 'library-ORDER3'])
   assert.deepEqual(r.emails[0].body.to, ['lead@example.com'])
-  assert.equal(r.db[0].body.email, 'lead@example.com')
+  assert.deepEqual(Object.keys(BUYERS), ['lead@example.com'])
+  assert.deepEqual(pick(BUYERS['lead@example.com']), ['Mary Ann', 'lead', 'ORDER3', 'active'])
   assert.ok(!r.emails[0].body.text.includes(token), 'each email carries a new Link de senha')
 
   // Saving the Comprador da Library fails: not OK (Digistore24 calls again), no Link de senha, no email.
@@ -187,6 +187,17 @@ try {
   r = await ipn({ ...sale, event: 'on_chargeback', email: WRITE_DOWN, order_id: 'ORDER6' })
   assert.deepEqual([r.status, r.text, r.emails.length], [500, 'DB error', 0])
 
+  // The refunded Lead buys again: the Library opens again, with a new E-mail da Library.
+  r = await ipn({ ...sale, email: 'lead@example.com', order_id: 'ORDER7' })
+  assert.deepEqual([r.status, r.text, r.emails.length, r.emails[0].headers['idempotency-key']], [200, 'OK', 1, 'library-ORDER7'])
+  assert.deepEqual(pick(BUYERS['lead@example.com']), ['Mary Ann', 'lead', 'ORDER7', 'active'])
+  // An imported Comprador da Library who is also a Lead buys: the row keeps where it came from.
+  BUYERS['ida@example.com'] = { email: 'ida@example.com', name: 'Ida', source: 'import', order_id: null, status: 'refunded' }
+  LEADS['ida@example.com'] = 'Ida Mae'
+  r = await ipn({ ...sale, email: 'ida@example.com', order_id: 'ORDER8' })
+  assert.deepEqual([r.status, r.emails.length], [200, 1])
+  assert.deepEqual(pick(BUYERS['ida@example.com']), ['Ida Mae', 'import', 'ORDER8', 'active'])
+
   // A product that is not ours: accepted, nothing done.
   r = await ipn({ ...sale, product_name: 'Some other product' })
   assert.deepEqual([r.status, r.emails.length, r.db.length], [200, 0, 0])
@@ -210,6 +221,10 @@ try {
   // A 409 because the first call with that key is still sending: it may yet fail, so Digistore24 must call again.
   resendBody = '{"statusCode":409,"name":"concurrent_idempotent_requests","message":"Same idempotency key used while original request is still in progress."}'
   assert.equal((await ipn(sale)).status, 500)
+  // Resend's answer can quote the address: the log never has it.
+  resendStatus = 422
+  resendBody = '{"statusCode":422,"message":"Invalid `to` field: lead@example.com"}'
+  assert.equal((await ipn({ ...sale, email: 'lead@example.com', order_id: 'ORDER9' })).status, 200)
   resendStatus = 200
   resendBody = '{}'
 
@@ -220,7 +235,8 @@ try {
   assert.match(out, /email failed email=library order=ORDER2 retry=false: 409/)
   assert.match(out, /ipn on_payment_missed for the app itself -> Comprador da Library refunded order=ORDER2/)
   assert.match(out, /ipn on_refund for the app itself -> no Comprador da Library, nothing to change order=ORDER1/)
-  assert.match(out, /ipn db error event=on_chargeback order=ORDER6/)
+  assert.match(out, /ipn db error event=on_chargeback order=ORDER6: stand-in database down for <email>/)
+  assert.match(out, /email failed email=library order=ORDER9 retry=false: 422 .*Invalid `to` field: <email>/)
   assert.doesNotMatch(out, /example\.com/i)
   assert.ok(!out.includes(token), 'never the Link de senha in the log')
 

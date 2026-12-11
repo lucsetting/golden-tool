@@ -11,7 +11,7 @@
 // - Response body must be the text "OK".
 // ponytail: nested/array params (key[sub]) are signed under their literal key; Digistore24 does not send them for these events.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { type EmailError, esc, sendEmail, type Sender } from '../_shared/resend.ts'
+import { type EmailError, esc, maskEmails, sendEmail, type Sender } from '../_shared/resend.ts'
 import { createPasswordLink, libraryEmail, SACRED_TEST } from '../_shared/sacred-test.ts'
 
 // 'app' is Golden Tool itself: it writes no entitlement, its payment sends the access email (or the E-mail da Library).
@@ -22,6 +22,8 @@ const KINDS: readonly string[] = ['app', 'all', 'debts', 'goals', 'reports', 'li
 const BY_NAME: readonly [RegExp, Kind][] = [[/unlimited/i, 'lifetime'], [/freedom/i, 'debts'], [/goals/i, 'goals'], [/vision/i, 'reports'], [/golden\s*tool/i, 'app']]
 const APP_URL = 'https://app.thegoldentool.us/'
 
+// Every log line goes through here: never an email address, even quoted in a database or Resend error.
+const log = (line: string) => console.log(maskEmails(line))
 const OK = () => new Response('OK', { status: 200, headers: { 'content-type': 'text/plain' } })
 const fail = (status: number, msg: string) => new Response(msg, { status, headers: { 'content-type': 'text/plain' } })
 
@@ -112,11 +114,11 @@ Deno.serve(async (req) => {
     const expected = await sign(f, passphrase)
     if (!safeEqual(expected, (f.sha_sign ?? '').toUpperCase())) {
       // Names only, no values: enough to tell a missing signature from a passphrase that differs.
-      console.log(`ipn rejected: bad signature event=${f.event ?? '?'} order=${f.order_id ?? '?'} sha_sign_len=${(f.sha_sign ?? '').length} type=${req.headers.get('content-type') ?? '?'} keys=${Object.keys(f).sort().join(',')}`)
+      log(`ipn rejected: bad signature event=${f.event ?? '?'} order=${f.order_id ?? '?'} sha_sign_len=${(f.sha_sign ?? '').length} type=${req.headers.get('content-type') ?? '?'} keys=${Object.keys(f).sort().join(',')}`)
       return fail(403, 'Invalid signature')
     }
   } else if (Deno.env.get('ALLOW_UNSIGNED_IPN') !== 'true') {
-    console.log('ipn rejected: no passphrase configured')
+    log('ipn rejected: no passphrase configured')
     return fail(403, 'Signature verification not configured')
   }
 
@@ -125,15 +127,15 @@ Deno.serve(async (req) => {
 
   const grant = event === 'on_payment'
   const revoke = event === 'on_refund' || event === 'on_chargeback' || event === 'on_payment_missed'
-  if (!grant && !revoke) { console.log(`ipn ignored event=${event}`); return OK() }
+  if (!grant && !revoke) { log(`ipn ignored event=${event}`); return OK() }
 
   const product = productMap()[(f.product_id ?? '').trim()] ?? BY_NAME.find(([re]) => re.test(f.product_name ?? ''))?.[1]
-  if (!product) { console.log(`ipn ignored: unknown product_id=${f.product_id ?? ''} name=${f.product_name ?? ''} event=${event}`); return OK() }
+  if (!product) { log(`ipn ignored: unknown product_id=${f.product_id ?? ''} name=${f.product_name ?? ''} event=${event}`); return OK() }
 
   const email = (f.email ?? '').trim().toLowerCase()
   const order_id = (f.order_id ?? '').trim()
   // order_id is part of the unique key; NULLs would never conflict, so refuse rather than duplicate.
-  if (!email || !order_id) { console.log(`ipn bad: missing email/order_id event=${event}`); return fail(400, 'Missing email or order_id') }
+  if (!email || !order_id) { log(`ipn bad: missing email/order_id event=${event}`); return fail(400, 'Missing email or order_id') }
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
 
@@ -143,10 +145,10 @@ Deno.serve(async (req) => {
       // a direct Golden Tool purchase has no row, and stays without effect.
       const { data, error } = await db.from('library_buyers').update({ status: 'refunded', updated_at: new Date().toISOString() }).eq('email', email).select('email')
       if (error) {
-        console.log(`ipn db error event=${event} order=${order_id}: ${error.message}`)
+        log(`ipn db error event=${event} order=${order_id}: ${error.message}`)
         return fail(500, 'DB error') // non-OK so Digistore24 retries
       }
-      console.log(`ipn ${event} for the app itself -> ${data.length ? 'Comprador da Library refunded' : 'no Comprador da Library, nothing to change'} order=${order_id}`)
+      log(`ipn ${event} for the app itself -> ${data.length ? 'Comprador da Library refunded' : 'no Comprador da Library, nothing to change'} order=${order_id}`)
       return OK()
     }
     // A Lead (the same email given at /thrive) gets the E-mail da Library; anyone else gets Golden Tool (ADR 0003 of
@@ -154,20 +156,24 @@ Deno.serve(async (req) => {
     const { data: lead, error } = await db.from('sacred_leads').select('name').eq('email', email).maybeSingle()
     if (error) {
       // Never the Golden Tool email instead: the buyer may be a Lead. Non-OK so Digistore24 retries.
-      console.log(`ipn db error looking up the lead order=${order_id}: ${error.message}`)
+      log(`ipn db error looking up the lead order=${order_id}: ${error.message}`)
       return fail(500, 'DB error')
     }
     let emailKind = 'golden_tool'
     let bad: EmailError | undefined
     if (lead) {
-      // The Lead becomes a Comprador da Library (one row per email, so a Digistore24 retry adds none) and gets a Link de senha
-      // in the E-mail da Library. Each call makes a new link; a retry's email is held back by the idempotency key.
+      // The Lead becomes a Comprador da Library, active (a refunded one who buys again too), and gets a Link de senha in
+      // the E-mail da Library. One row per email, so a Digistore24 retry adds none; a row already there keeps its source.
+      // Each call makes a new link; a retry's email is held back by the idempotency key.
       emailKind = 'library'
       const name = lead.name ?? ''
-      const saved = await db.from('library_buyers').upsert({ email, name, source: 'lead', order_id, updated_at: new Date().toISOString() }, { onConflict: 'email' })
+      const now = new Date().toISOString()
+      const updated = await db.from('library_buyers').update({ name, order_id, status: 'active', updated_at: now }).eq('email', email).select('email')
+      const saved = updated.error || updated.data.length ? updated
+        : await db.from('library_buyers').upsert({ email, name, source: 'lead', order_id, updated_at: now }, { onConflict: 'email', ignoreDuplicates: true })
       const link = saved.error ? { error: saved.error.message } : await createPasswordLink(db, email)
       if ('error' in link) {
-        console.log(`ipn db error saving the Comprador da Library order=${order_id}: ${link.error}`)
+        log(`ipn db error saving the Comprador da Library order=${order_id}: ${link.error}`)
         return fail(500, 'DB error') // nothing sent: Digistore24 retries
       }
       bad = await sendEmail(SACRED_TEST, `library-${order_id}`, libraryEmail(email, name, order_id, link.url))
@@ -175,19 +181,19 @@ Deno.serve(async (req) => {
       bad = await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id)
     }
     if (bad) {
-      console.log(`ipn email failed email=${emailKind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
+      log(`ipn email failed email=${emailKind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
       return bad.retry ? fail(500, 'Email error') : OK() // non-OK so Digistore24 retries
     }
-    console.log(`ipn on_payment -> email=${emailKind} sent order=${order_id} mode=${f.api_mode ?? '?'}`)
+    log(`ipn on_payment -> email=${emailKind} sent order=${order_id} mode=${f.api_mode ?? '?'}`)
     return OK()
   }
 
   const status = grant ? 'active' : 'refunded'
   const { error } = await db.from('entitlements').upsert({ email, product, order_id, status }, { onConflict: 'email,product,order_id' })
   if (error) {
-    console.log(`ipn db error event=${event} order=${order_id}: ${error.message}`)
+    log(`ipn db error event=${event} order=${order_id}: ${error.message}`)
     return fail(500, 'DB error') // non-OK so Digistore24 retries
   }
-  console.log(`ipn ${event} -> ${status} product=${product} order=${order_id} mode=${f.api_mode ?? '?'}`)
+  log(`ipn ${event} -> ${status} product=${product} order=${order_id} mode=${f.api_mode ?? '?'}`)
   return OK()
 })

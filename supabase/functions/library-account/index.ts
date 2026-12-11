@@ -14,7 +14,7 @@
 // - A refunded Comprador da Library is refused by every action, in the one buyer lookup they all share.
 // - Logs never carry an address, a token or a password.
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
-import { type Email, sendEmail } from '../_shared/resend.ts'
+import { type Email, maskEmails, sendEmail } from '../_shared/resend.ts'
 import { createPasswordLink, forgotPasswordEmail, hashToken, passwordLinkEmail, SACRED_TEST } from '../_shared/sacred-test.ts'
 
 const CORS = {
@@ -53,7 +53,7 @@ async function checkLink(db: SupabaseClient, token: unknown): Promise<{ email: s
 }
 
 function log(step: string, message: string): Fail {
-  console.log(`library-account ${step} failed: ${message}`)
+  console.log(maskEmails(`library-account ${step} failed: ${message}`)) // a database or Resend error can quote the address
   return SERVER
 }
 
@@ -96,7 +96,7 @@ async function sendLink(db: SupabaseClient, email: string, write: (url: string) 
   const bad = await sendEmail(SACRED_TEST, `password-link-${link.tokenHash}`, write(link.url))
   if (!bad) { console.log('library-account link email sent'); return undefined }
   await db.from('library_password_links').delete().eq('token_hash', link.tokenHash)
-  return log('email', bad.msg.replaceAll(email, '<email>')) // Resend may quote the address
+  return log('email', bad.msg)
 }
 
 /** What the Library's entry shows after the email. */
