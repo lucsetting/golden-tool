@@ -9,7 +9,7 @@ Saves the Lead of The Sacred Test: the first name and email typed on `thesacredt
 | anything but `POST` | `405` |
 | database error | `500` (logged without the address) |
 
-The name loses the characters the page strips (`<>&"` and backtick) and is cut to 60 characters. Every answer carries `access-control-allow-origin: *` (the page's fallback `fetch` is cross-origin; the beacon reads nothing).
+The name loses the characters the page strips (`<>&"` and backtick) and is cut to 60 characters. An answer to `https://thesacredtest.com` or `https://www.thesacredtest.com` carries that origin in `access-control-allow-origin` (with `Vary: Origin`); any other origin gets none (the page's fallback `fetch` is cross-origin; the beacon reads nothing).
 
 ## Deploy
 

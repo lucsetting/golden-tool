@@ -1,5 +1,6 @@
 // The Library's account (thesacredtest.com/app): what a Comprador da Library does before having a session.
-// - POST JSON {action, ...} from the Library, cross-origin: CORS `*`, OPTIONS answered. No Supabase token (verify_jwt off).
+// - POST JSON {action, ...} from the Library, cross-origin: CORS only for thesacredtest.com (and www), OPTIONS answered. No
+//   Supabase token (verify_jwt off).
 // - link {token} -> 200 {email} (to fill "Create your password") · 404 invalid · 410 used · 403 refunded.
 // - set_password {token, password} -> creates the Supabase Auth account with the email confirmed, or changes the password of
 //   the account that already has this email (the Golden Tool app's included); every session of that account ends (sign-up
@@ -15,15 +16,12 @@
 // - Logs never carry an address, a token or a password.
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 import { type Email, maskEmails, sendEmail } from '../_shared/resend.ts'
-import { createPasswordLink, forgotPasswordEmail, hashToken, passwordLinkEmail, SACRED_TEST } from '../_shared/sacred-test.ts'
+import { createPasswordLink, forgotPasswordEmail, hashToken, passwordLinkEmail, SACRED_TEST, siteCors } from '../_shared/sacred-test.ts'
 
 const CORS = {
-  'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, OPTIONS',
   'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info',
 }
-const reply = (status: number, body: Record<string, unknown>) =>
-  new Response(JSON.stringify(body), { status, headers: { ...CORS, 'content-type': 'application/json' } })
 const MIN_PASSWORD = 6 // the project's minimum in Supabase Auth
 
 type Fail = { status: number; error: string }
@@ -117,7 +115,10 @@ async function forgot(db: SupabaseClient, email: string): Promise<{ ok: true }> 
 }
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS })
+  const headers = { ...CORS, ...siteCors(req) }
+  const reply = (status: number, body: Record<string, unknown>) =>
+    new Response(JSON.stringify(body), { status, headers: { ...headers, 'content-type': 'application/json' } })
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (req.method !== 'POST') return reply(405, { error: 'method' })
 
   let body: unknown

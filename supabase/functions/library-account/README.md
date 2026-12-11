@@ -2,7 +2,7 @@
 
 The account of the Library of The Sacred Test (`thesacredtest.com/app`, ADR 0004 of lucsetting/sacred-test-site). Only a Comprador da Library (`public.library_buyers`) has an account. The first password is created only through a Link de senha (`public.library_password_links`), which `digistore-ipn` puts in the E-mail da Library: whoever knows a buyer's email cannot create the password for them. Accounts live in this project's Supabase Auth, shared with the Golden Tool app; no Supabase Auth email is ever sent for The Sacred Test.
 
-`POST` JSON `{action, ...}`, from the Library (cross-origin: every answer carries `access-control-allow-origin: *`, `OPTIONS` answers `204`).
+`POST` JSON `{action, ...}`, from the Library (cross-origin: an answer to `https://thesacredtest.com` or `https://www.thesacredtest.com` carries that origin in `access-control-allow-origin`, with `Vary: Origin`; any other origin gets none; `OPTIONS` answers `204`).
 
 | Action | Answer |
 |---|---|

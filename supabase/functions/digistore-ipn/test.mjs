@@ -273,10 +273,10 @@ try {
     try { await fetch(leadUrl); break } catch { if (i > 100) throw new Error(`sacred-lead did not start:\n${leadOut}`); await new Promise((r) => setTimeout(r, 200)) }
   }
   // What /thrive sends (sendLead): a text body with the JSON, as a beacon.
-  async function send(body, method = 'POST') {
+  async function send(body, method = 'POST', origin = 'https://thesacredtest.com') {
     writes.length = 0
-    const res = await fetch(leadUrl, { method, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined, headers: { 'content-type': 'text/plain;charset=UTF-8' } })
-    return { status: res.status, cors: res.headers.get('access-control-allow-origin'), writes: [...writes] }
+    const res = await fetch(leadUrl, { method, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined, headers: { 'content-type': 'text/plain;charset=UTF-8', origin } })
+    return { status: res.status, cors: res.headers.get('access-control-allow-origin'), vary: res.headers.get('vary'), writes: [...writes] }
   }
   const thrive = {
     funnel: 'flourish_en', email: '  Lead@Example.COM ', name: 'Ann', answers: [7, 2, 1], balance: 7, unlocked: ['a'],
@@ -285,7 +285,7 @@ try {
   try {
     // Saved: email in lowercase without the spaces, the name, the time. The quiz, tracking and anything else are dropped.
     let r = await send(thrive)
-    assert.deepEqual([r.status, r.cors, r.writes.length], [204, '*', 1])
+    assert.deepEqual([r.status, r.cors, r.vary, r.writes.length], [204, 'https://thesacredtest.com', 'Origin', 1])
     const w = r.writes[0]
     const u = new URL(w.path, 'http://x')
     assert.equal(u.pathname, '/rest/v1/sacred_leads')
@@ -295,6 +295,11 @@ try {
     assert.deepEqual(Object.keys(w.body).sort(), ['email', 'name', 'updated_at'])
     assert.deepEqual([w.body.email, w.body.name], ['lead@example.com', 'Ann'])
     assert.ok(Math.abs(Date.parse(w.body.updated_at) - Date.now()) < 60_000, 'updated_at is now')
+
+    // Only /thrive on thesacredtest.com (or www) may read the answer; another site's page gets no CORS header.
+    assert.equal((await send(thrive, 'POST', 'https://www.thesacredtest.com')).cors, 'https://www.thesacredtest.com')
+    r = await send(thrive, 'POST', 'https://other.example')
+    assert.deepEqual([r.cors, r.vary], [null, 'Origin'])
 
     // The same email again: the newer name replaces the old one (upsert on email).
     r = await send({ ...thrive, email: 'lead@example.com', name: 'Annie' })
@@ -425,22 +430,31 @@ try {
     try { await fetch(fnUrl); break } catch { if (i > 100) throw new Error(`library-account did not start:\n${fnOut}`); await new Promise((r) => setTimeout(r, 200)) }
   }
   // What the Library sends: a JSON POST from thesacredtest.com.
-  async function call(body, method = 'POST') {
+  const SITE = 'https://thesacredtest.com'
+  async function call(body, method = 'POST', origin = SITE) {
     requests.length = 0
-    const res = await fetch(fnUrl, { method, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined, headers: { 'content-type': 'application/json', origin: 'https://thesacredtest.com' } })
+    const res = await fetch(fnUrl, { method, body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined, headers: { 'content-type': 'application/json', origin } })
     const text = await res.text()
     return { status: res.status, json: text ? JSON.parse(text) : null, cors: res.headers.get('access-control-allow-origin'), headers: res.headers }
   }
   try {
     reset()
-    // The browser asks first (JSON from another origin): allowed from anywhere.
+    // The browser asks first (JSON from another origin): allowed only for thesacredtest.com and www, the origin echoed.
     let r = await call(null, 'OPTIONS')
-    assert.deepEqual([r.status, r.cors], [204, '*'])
+    assert.deepEqual([r.status, r.cors, r.headers.get('vary')], [204, SITE, 'Origin'])
     assert.match(r.headers.get('access-control-allow-headers') ?? '', /content-type/i)
+    r = await call(null, 'OPTIONS', 'https://www.thesacredtest.com')
+    assert.deepEqual([r.status, r.cors], [204, 'https://www.thesacredtest.com'])
+    // Any other site: no CORS header, so its page cannot send the JSON or read an answer.
+    for (const origin of ['https://other.example', 'http://thesacredtest.com', 'https://thesacredtest.com.other.example']) {
+      r = await call(null, 'OPTIONS', origin)
+      assert.deepEqual([r.cors, r.headers.get('vary')], [null, 'Origin'], origin)
+      assert.equal((await call({ action: 'link', token: 'mary-link-1' }, 'POST', origin)).cors, null, origin)
+    }
 
     // link: a valid Link de senha gives its email, to fill the "Create your password" screen. Looked up by the token's hash.
     r = await call({ action: 'link', token: 'mary-link-1' })
-    assert.deepEqual([r.status, r.json, r.cors], [200, { email: 'mary@example.com' }, '*'])
+    assert.deepEqual([r.status, r.json, r.cors], [200, { email: 'mary@example.com' }, SITE])
     assert.ok(requests.some((q) => q.path.includes(`token_hash=eq.${sha('mary-link-1')}`) && q.headers.authorization === 'Bearer test-role'))
     assert.ok(!requests.some((q) => q.path.includes('mary-link-1')), 'never the token itself')
     // An unknown or missing token: invalid.
@@ -505,7 +519,7 @@ try {
     // status: what the Library's entry shows after the email. The buyer row decides; the address is trimmed and lowercased.
     reset()
     r = await call({ action: 'status', email: 'pat@example.com' })
-    assert.deepEqual([r.status, r.json, r.cors], [200, { state: 'password' }, '*'])
+    assert.deepEqual([r.status, r.json, r.cors], [200, { state: 'password' }, SITE])
     r = await call({ action: 'status', email: '  PAT@Example.com ' })
     assert.deepEqual([r.status, r.json], [200, { state: 'password' }])
     r = await call({ action: 'status', email: 'nobody@example.com' })
@@ -562,17 +576,17 @@ try {
     const sentSoFar = emails.length
     const refundedLinks = links.filter((l) => l.email === 'refunded@example.com').length
     r = await call({ action: 'status', email: ' Refunded@Example.com ' })
-    assert.deepEqual([r.status, r.json, r.cors], [200, { state: 'refunded' }, '*'])
+    assert.deepEqual([r.status, r.json, r.cors], [200, { state: 'refunded' }, SITE])
     assert.ok(!requests.some((q) => q.method !== 'GET' || q.path.startsWith('/emails')), 'nothing written, nothing sent')
     // forgot for them: the same answer as for anyone, but no Link de senha is made and nothing is sent.
     r = await call({ action: 'forgot', email: 'refunded@example.com' })
-    assert.deepEqual([r.status, r.json, r.cors], [200, { ok: true }, '*'])
+    assert.deepEqual([r.status, r.json, r.cors], [200, { ok: true }, SITE])
     assert.ok(!requests.some((q) => q.method !== 'GET' || q.path.startsWith('/emails')), 'nothing written, nothing sent')
     assert.deepEqual([emails.length, links.filter((l) => l.email === 'refunded@example.com').length], [sentSoFar, refundedLinks])
 
     // forgot ("Forgot password?"): a new Link de senha to an active Comprador da Library, from The Sacred Test.
     r = await call({ action: 'forgot', email: ' Pat@Example.com' })
-    assert.deepEqual([r.status, r.json, r.cors], [200, { ok: true }, '*'])
+    assert.deepEqual([r.status, r.json, r.cors], [200, { ok: true }, SITE])
     sent = emails.at(-1)
     assert.equal(emails.length, sentSoFar + 1)
     assert.deepEqual(sent.body.to, ['pat@example.com'])

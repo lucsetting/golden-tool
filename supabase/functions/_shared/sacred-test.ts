@@ -12,6 +12,14 @@ export const cleanName = (name: string): string => name.replace(/[<>&"`]/g, '').
 export const SACRED_TEST: Sender = { keyEnv: 'SACRED_TEST_RESEND_API_KEY', fromEnv: 'SACRED_TEST_EMAIL_FROM', from: 'The Sacred Test <support@thesacredtest.com>', replyTo: 'support@thesacredtest.com' }
 
 const WELCOME_URL = 'https://thesacredtest.com/app/welcome/'
+const SITE_ORIGINS = ['https://thesacredtest.com', 'https://www.thesacredtest.com']
+
+/** CORS for the pages of thesacredtest.com (or www): their Origin echoed; any other site gets none, so its page can neither
+ *  send JSON here nor read an answer. */
+export function siteCors(req: Request): Record<string, string> {
+  const origin = req.headers.get('origin') ?? ''
+  return SITE_ORIGINS.includes(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : { vary: 'Origin' }
+}
 
 /** The database keeps only this of a Link de senha token: SHA-256, lowercase hex. */
 export async function hashToken(token: string): Promise<string> {

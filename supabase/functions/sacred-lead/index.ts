@@ -4,13 +4,11 @@
 // - Email: trimmed, lowercase, the page's own check. Name: the characters the page strips are stripped, at most 60.
 // - 204 saved (the same email again replaces the name), 400 invalid, 405 not POST, 500 database error.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { cleanName, EMAIL_RE } from '../_shared/sacred-test.ts'
+import { cleanName, EMAIL_RE, siteCors } from '../_shared/sacred-test.ts'
 
-// The fallback fetch of the page is cross-origin; the beacon does not read the answer.
-const CORS = { 'access-control-allow-origin': '*' }
-const reply = (status: number) => new Response(null, { status, headers: CORS })
-
+// The fallback fetch of the page is cross-origin (CORS only for thesacredtest.com and www); the beacon does not read the answer.
 Deno.serve(async (req) => {
+  const reply = (status: number) => new Response(null, { status, headers: siteCors(req) })
   if (req.method !== 'POST') return reply(405)
 
   let j: unknown
