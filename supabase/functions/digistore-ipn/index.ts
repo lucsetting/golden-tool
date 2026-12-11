@@ -1,5 +1,5 @@
 // Digistore24 IPN -> Golden Tool: the access email for the app itself (the E-mail da Library when the buyer is a Lead of
-// The Sacred Test, which sells its Seed as this same product), entitlements for the add-ons.
+// The Sacred Test), entitlements for the add-ons.
 // Contract (Digistore24 IPN guide + official ipn_receiver.php example):
 //   https://www.digistore24.com/download/ipn/examples/ipn/digistore_ipn.pdf
 //   https://www.digistore24.com/download/ipn/examples/ipn/ipn_receiver.php
@@ -75,7 +75,7 @@ const LIBRARY_URL = 'https://thesacredtest.com/app/welcome/'
 type EmailError = { retry: boolean; msg: string }
 
 /** Sends one email through Resend. Returns undefined when sent, otherwise what went wrong and whether trying again can help. */
-async function sendEmail(sender: Sender, idempotencyKey: string, msg: { to: string; subject: string; text: string; html: string }): Promise<EmailError | undefined> {
+async function sendEmail(sender: Sender, idempotencyKey: string, email: { to: string; subject: string; text: string; html: string }): Promise<EmailError | undefined> {
   const key = Deno.env.get(sender.keyEnv)
   if (!key) return { retry: true, msg: `${sender.keyEnv} not set` }
   try {
@@ -85,13 +85,18 @@ async function sendEmail(sender: Sender, idempotencyKey: string, msg: { to: stri
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'idempotency-key': idempotencyKey },
       body: JSON.stringify({
         from: Deno.env.get(sender.fromEnv) ?? sender.from,
-        to: [msg.to], reply_to: sender.replyTo, subject: msg.subject, text: msg.text, html: msg.html,
+        to: [email.to], reply_to: sender.replyTo, subject: email.subject, text: email.text, html: email.html,
       }),
     })
     if (res.ok) return undefined
-    // 422 is Resend refusing the message itself (an address that cannot receive): the same call again fails the same way.
-    // Anything else (service down, rate limit, a key that stopped working) can succeed later, so Digistore24 must call again.
-    return { retry: res.status !== 422, msg: `${res.status} ${(await res.text()).slice(0, 200)}` }
+    const body = await res.text()
+    // 422 is Resend refusing the message itself (an address that cannot receive). A 409 other than
+    // concurrent_idempotent_requests is the order's idempotency key already used for another message (Digistore24 calling
+    // again after the Lead changed their name): the first email went out. Either way the same call again fails the same way.
+    // Anything else (service down, rate limit, a key that stopped working, the first call with this key still sending) can
+    // succeed later, so Digistore24 must call again.
+    const final = res.status === 422 || (res.status === 409 && !body.includes('concurrent_idempotent_requests'))
+    return { retry: !final, msg: `${res.status} ${body.slice(0, 200)}` }
   } catch (e) {
     return { retry: true, msg: String(e) }
   }
@@ -199,23 +204,22 @@ Deno.serve(async (req) => {
 
   if (product === 'app') {
     if (!grant) { console.log(`ipn ${event} for the app itself: nothing to change order=${order_id}`); return OK() }
-    // The Seed of The Sacred Test is sold as this same product. A Lead (the same email given at /thrive) gets the
-    // E-mail da Library; anyone else gets Golden Tool (ADR 0003 of sacred-test-site). Logs name the email sent, never the address.
+    // A Lead (the same email given at /thrive) gets the E-mail da Library; anyone else gets Golden Tool (ADR 0003 of
+    // sacred-test-site). Logs name the email sent, never the address.
     const { data: lead, error } = await db.from('sacred_leads').select('name').eq('email', email).maybeSingle()
     if (error) {
       // Never the Golden Tool email instead: the buyer may be a Lead. Non-OK so Digistore24 retries.
       console.log(`ipn db error looking up the lead order=${order_id}: ${error.message}`)
       return fail(500, 'DB error')
     }
-    const kind = lead ? 'library' : 'golden_tool'
-    const bad = lead
-      ? await sendLibraryEmail(email, lead.name ?? '', order_id)
-      : await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id)
+    const { emailKind, bad } = lead
+      ? { emailKind: 'library', bad: await sendLibraryEmail(email, lead.name ?? '', order_id) }
+      : { emailKind: 'golden_tool', bad: await sendAccessEmail(email, (f.address_first_name ?? '').trim(), order_id) }
     if (bad) {
-      console.log(`ipn email failed email=${kind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
+      console.log(`ipn email failed email=${emailKind} order=${order_id} retry=${bad.retry}: ${bad.msg}`)
       return bad.retry ? fail(500, 'Email error') : OK() // non-OK so Digistore24 retries
     }
-    console.log(`ipn on_payment -> email=${kind} sent order=${order_id} mode=${f.api_mode ?? '?'}`)
+    console.log(`ipn on_payment -> email=${emailKind} sent order=${order_id} mode=${f.api_mode ?? '?'}`)
     return OK()
   }
 
