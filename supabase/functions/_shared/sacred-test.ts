@@ -6,8 +6,8 @@ import { type Email, esc, type Sender } from './resend.ts'
 // The same check as EMAIL_RE in /thrive/index.html, for an email trimmed and in lowercase.
 export const EMAIL_RE = /^[^\s@<>"',;]{1,64}@[^\s@<>"',;]{1,253}\.[a-z]{2,24}$/i
 
-/** A name as the Library keeps it: the characters /thrive strips are stripped, at most 60. */
-export const cleanName = (name: string): string => name.replace(/[<>&"`]/g, '').trim().slice(0, 60)
+/** A name as the Library keeps it: the characters /thrive strips are stripped, at most 40 (the Library's NAME_MAX). */
+export const cleanName = (name: string): string => name.replace(/[<>&"`]/g, '').trim().slice(0, 40)
 
 export const SACRED_TEST: Sender = { keyEnv: 'SACRED_TEST_RESEND_API_KEY', fromEnv: 'SACRED_TEST_EMAIL_FROM', from: 'The Sacred Test <support@thesacredtest.com>', replyTo: 'support@thesacredtest.com' }
 

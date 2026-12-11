@@ -1,7 +1,7 @@
 // The Lead from thesacredtest.com/thrive: first name and email, saved in public.sacred_leads (one row per email).
 // - POST with a text body holding the JSON that /thrive builds (sendLead): a text/plain beacon, so no preflight and no
 //   Supabase token (deployed with --no-verify-jwt). Only `email` and `name` are read; the quiz, tracking and the rest are dropped.
-// - Email: trimmed, lowercase, the page's own check. Name: the characters the page strips are stripped, at most 60.
+// - Email: trimmed, lowercase, the page's own check. Name: the characters the page strips are stripped, at most 40.
 // - 204 saved (the same email again replaces the name), 400 invalid, 405 not POST, 500 database error.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { cleanName, EMAIL_RE, siteCors } from '../_shared/sacred-test.ts'

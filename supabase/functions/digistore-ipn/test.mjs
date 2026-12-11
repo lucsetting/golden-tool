@@ -306,10 +306,11 @@ try {
     assert.deepEqual([r.status, r.writes.length, r.writes[0].body.name, r.writes[0].body.email], [204, 1, 'Annie', 'lead@example.com'])
     assert.match(r.writes[0].headers.prefer, /resolution=merge-duplicates/)
 
-    // The name: the characters the page strips are stripped here too, at most 60 characters. A missing name is saved empty.
+    // The name: the characters the page strips are stripped here too, at most 40 characters (the Library's limit). A missing
+    // name is saved empty.
     r = await send({ email: 'lead@example.com', name: ` <b>"Jo&\`${'x'.repeat(80)}` })
     assert.equal(r.status, 204)
-    assert.equal(r.writes[0].body.name, `bJo${'x'.repeat(57)}`)
+    assert.equal(r.writes[0].body.name, `bJo${'x'.repeat(37)}`)
     r = await send({ email: 'lead@example.com' })
     assert.deepEqual([r.status, r.writes[0].body.name], [204, ''])
 
